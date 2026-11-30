@@ -34,8 +34,8 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",
 /* ====================== MÔ PHỎNG MÀN HÌNH ======================
    Bản vẽ lại (HTML/CSS) màn hình ES3C40P 4.0" 480x320 của firmware: cùng kích thước, màu, cách chia trang
    (main/paginate.cpp) và cách vẽ thẻ (main/ui.cpp). Sửa các file đó trong firmware thì sửa cả ở đây. */
-const SCR = { W: 480, H: 320, BAR: 40 };
-const PM = { W: 480, H: 320 - 40, pad: 8, cols: 4, tileH: 72, gap: 6, headerH: 28 };   // = PageMetrics + ui_set_layout
+const SCR = { W: 480, H: 320, BAR: 40, FOOT: 14 };
+const PM = { W: 480, H: 320 - 40 - 14, pad: 8, cols: 4, tileH: 72, gap: 6, headerH: 28 };   // = PageMetrics + ui_set_layout
 const SC = { bg: "#10151A", bar: "#1A2027", off: "#252D36", on: "#FFB300", sensor: "#1F3B4D", action: "#3A2F5B",
              txt: "#E8EEF4", dim: "#93A1AE", onTxt: "#1B1B1B", accent: "#3D8BFD" };
 const DEFAULT_ICON = {
@@ -71,7 +71,7 @@ function tileType(eid) {
 }
 
 /* Thiết bị -> mô tả để vẽ: loại thẻ, có chiếm cả trang không (wfull), độ rộng tính bằng nửa cột (span) */
-function simDev(d, p4) {
+function simDev(d) {
   const type = tileType(d.entity_id);
   let full = false;
   if (type === "weather") full = d.weather_style === "full";
@@ -79,69 +79,53 @@ function simDev(d, p4) {
   else if (type === "energy") full = d.energy_style === "full";
   else if (type === "cover") full = (d.cover_size || "full") !== "compact";
   else if (type === "climate") full = (d.climate_style || "full") !== "compact";
-  else if (p4 && d.mini && (type === "fan" || type === "media" || (type === "toggle" && d.entity_id.startsWith("light.")))) full = true;   // P4: thẻ mini cho đèn / quạt / loa
   return { d, eid: d.entity_id, type, full, span: type === "sensor" ? Math.round(parseFloat(d.width || 1) * 2) : 2 };
 }
 
-/* Bố cục MỘT cột dọc gồm các TRANG nối tiếp, mỗi trang cao PM.H - chuyển nguyên văn từ layout_floor_column() (paginate.cpp, main_2).
-   Mỗi phòng bắt đầu ở trang mới; thiết bị "toàn màn hình" thành thẻ mini 2 ô ngang x 3 ô dọc (kind "page"), bên phải là thẻ mini kế tiếp
-   hoặc tối đa 3 hàng thẻ nhỏ. y của mọi item là toạ độ trong cả cột. Trả về {items, pages, total}. */
-function columnLayout(rooms) {
-  const m = PM, items = [], units = m.cols * 2, rowW = m.W - 2 * m.pad + m.gap;
-  const tileW = Math.trunc((m.W - 2 * m.pad - m.gap * (m.cols - 1)) / m.cols);
-  const miniW = 2 * tileW + m.gap, miniH = 3 * m.tileH + 2 * m.gap, top = 2;
-  let base = 0, y = top, pages = 1, started = false;
-  const newPage = () => { base += m.H; y = top; pages++; };
-  const fits = (h) => y + h <= m.H;
-  const header = (ri, cont) => { items.push({ kind: "header", ri, cont, x: m.pad, y: base + y, w: m.W - 2 * m.pad, h: m.headerH }); y += m.headerH; };
+/* Chia thiết bị của một tầng thành các trang - chuyển nguyên văn từ paginate_floor() (paginate.cpp).
+   rooms: mảng (theo phòng) các mảng simDev. Trả về mảng trang, mỗi trang là mảng item {kind, ri, di, x, y, w, h, cont}. */
+function paginateFloor(rooms) {
+  const m = PM, pages = [[]];
+  let y = 0;
+  const cur = () => pages[pages.length - 1];
+  const newPage = () => { pages.push([]); y = 0; };
   rooms.forEach((devs, ri) => {
     const n = devs.length;
-    if (!n) return;
-    if (started) newPage();
-    started = true;
-    header(ri, false);
-    let di = 0;
+    let di = 0, hadTiles = false;
     while (di < n) {
       if (devs[di].full) {
-        if (!fits(miniH)) { newPage(); header(ri, true); }
-        items.push({ kind: "page", ri, di, x: m.pad, y: base + y, w: miniW, h: miniH });
-        di++;
-        const rx = m.pad + miniW + m.gap;
-        if (di < n && devs[di].full) {
-          items.push({ kind: "page", ri, di, x: rx, y: base + y, w: miniW, h: miniH }); di++;
-        } else {
-          const rrow = miniW + m.gap;
-          for (let rows = 0; rows < 3 && di < n && !devs[di].full; rows++) {
-            let used = 0;
-            while (di < n && !devs[di].full) {
-              const span = Math.max(2, Math.min(4, devs[di].span));
-              if (used > 0 && used + span > 4) break;
-              items.push({ kind: "tile", ri, di, x: rx + Math.trunc(used * rrow / 4), y: base + y + rows * (m.tileH + m.gap),
-                           w: Math.trunc(span * rrow / 4) - m.gap, h: m.tileH });
-              used += span; di++;
-            }
-          }
-        }
-        y += miniH + m.gap;
+        if (cur().length) newPage();
+        cur().push({ kind: "page", ri, di, x: 0, y: 0, w: m.W, h: m.H });
+        di++; newPage();
         continue;
       }
       let e = di;
       while (e < n && !devs[e].full) e++;
+      let cont = hadTiles;
       while (di < e) {
-        if (!fits(m.tileH)) { newPage(); header(ri, true); }
-        let used = 0;
-        while (di < e) {
-          const span = Math.max(2, Math.min(units, devs[di].span));
-          if (used > 0 && used + span > units) break;
-          items.push({ kind: "tile", ri, di, x: m.pad + Math.trunc(used * rowW / units), y: base + y,
-                       w: Math.trunc(span * rowW / units) - m.gap, h: m.tileH });
-          used += span; di++;
+        if (y > 0 && y + m.headerH + m.tileH > m.H) newPage();
+        cur().push({ kind: "header", ri, cont, x: m.pad, y, w: m.W - 2 * m.pad, h: m.headerH });
+        y += m.headerH;
+        let rows = 0;
+        const units = m.cols * 2, rowW = m.W - 2 * m.pad + m.gap;
+        while (di < e && (rows === 0 || y + m.tileH <= m.H)) {
+          let used = 0;
+          while (di < e) {
+            const span = Math.max(2, Math.min(units, devs[di].span));
+            if (used > 0 && used + span > units) break;
+            cur().push({ kind: "tile", ri, di, x: m.pad + Math.trunc(used * rowW / units), y,
+                         w: Math.trunc(span * rowW / units) - m.gap, h: m.tileH });
+            used += span; di++;
+          }
+          y += m.tileH + m.gap; rows++;
         }
-        y += m.tileH + m.gap;
+        hadTiles = true;
+        if (di < e) { newPage(); cont = true; }
       }
     }
   });
-  return { items, pages, total: pages * m.H };
+  while (pages.length > 1 && !pages[pages.length - 1].length) pages.pop();
+  return pages;
 }
 
 const isOn = (s) => ["on", "open", "opening", "closing", "unlocked"].includes(s);
@@ -220,231 +204,86 @@ function tileLook(sm, H) {
   return { bg, fg, nameC, text, dim: unav };
 }
 
-/* ---------- Thẻ MINI của thiết bị "Toàn màn hình" (228x228) - cùng toạ độ với ui_mini.cpp ---------- */
+/* ---------- Trang toàn màn hình (thời tiết / máy lạnh / rèm / inverter / điện năng) - bản vẽ gọn, cùng bố cục chính ---------- */
 const fp = (cls, st, inner) => `<div class="${cls}" style="${st}">${inner}</div>`;
-const fmtP = (w) => !Number.isFinite(w) ? "--" : Math.abs(w) >= 1000 ? (w / 1000).toFixed(2) + " kW" : Math.round(w) + " W";
-const fmtK = (k) => !Number.isFinite(k) ? "--" : (k >= 100 ? k.toFixed(0) : k >= 10 ? k.toFixed(1) : k.toFixed(2)) + " kWh";
+const ftitle = (room, name, right = "") =>
+  `<div class="ft" style="left:8px;top:4px;width:${SCR.W - 16 - (right ? 90 : 0)}px">${esc(room)} · ${esc(name)}</div>${right ? `<div class="fr">${right}</div>` : ""}`;
 
-function miniHtml(sm, w, h, H) {
-  const st = sm.st, a = st?.attributes || {}, s = st ? String(st.state) : "", P = 14, HEAD = 38;
-  const unav = !st || s === "unavailable" || s === "unknown", on = !unav && s !== "off" && s !== "";
-  const ic = (n, px = 24) => `<ha-icon icon="mdi:${n}" style="--mdc-icon-size:${px}px"></ha-icon>`;
-  const L = (cls, x, y, txt, extra = "") => `<span class="${cls}" style="left:${x}px;top:${y}px;${extra}">${txt}</span>`;
-  const btn = (i, x, y, bw, bh, bg, fg, r = 14) => fp("mb", `left:${x}px;top:${y}px;width:${bw}px;height:${bh}px;background:${bg};color:${fg};border-radius:${r}px`, ic(i, 24));
-  const cell = (label, v, x, y, cw) => fp("mc", `left:${x}px;top:${y}px;width:${cw}px`, `<i>${label}</i><b>${esc(v)}</b>`);
-  let body = "";
-  const by = h - P - 60, bw3 = Math.trunc((w - 2 * P - 16) / 3), cw = Math.trunc((w - 2 * P - 8) / 2), cy = h - P - 44;
+function dialSvg(frac, color) {
+  const R = 64, c = 80, pt = (deg) => [c + R * Math.cos(deg * Math.PI / 180), c + R * Math.sin(deg * Math.PI / 180)];
+  const arc = (a, b) => { const [x1, y1] = pt(a), [x2, y2] = pt(b);
+    return `M${x1.toFixed(1)} ${y1.toFixed(1)}A${R} ${R} 0 ${b - a > 180 ? 1 : 0} 1 ${x2.toFixed(1)} ${y2.toFixed(1)}`; };
+  const f = Math.max(0, Math.min(1, frac)), [kx, ky] = pt(135 + 270 * f);
+  return `<svg viewBox="0 0 160 160" width="190" height="190"><path d="${arc(135, 405)}" fill="none" stroke="#1E2733" stroke-width="12" stroke-linecap="round"/>
+    ${f > 0 ? `<path d="${arc(135, 135 + 270 * f)}" fill="none" stroke="${color}" stroke-width="12" stroke-linecap="round"/>` : ""}
+    <circle cx="${kx.toFixed(1)}" cy="${ky.toFixed(1)}" r="8" fill="#0F172A" stroke="${color}" stroke-width="3"/></svg>`;
+}
+
+function fullHtml(sm, room, name, H) {
+  const st = sm.st, a = st?.attributes || {}, s = st ? String(st.state) : "", ic = (n, px = 20) => `<ha-icon icon="mdi:${n}" style="--mdc-icon-size:${px}px"></ha-icon>`;
+  const unav = !st || s === "unavailable" || s === "unknown";
+  if (sm.type === "weather") {
+    const [icon, col, vi] = WX[s] || ["cloudy", "#CBD5E1", unav ? "Chưa có dữ liệu" : s];
+    const t = fnum(a.temperature), u = a.temperature_unit || "°C";
+    const metric = (i, label, v, unit) => `<div class="wm">${ic(i, 18)}<span class="wl">${label}</span><b>${Number.isFinite(fnum(v)) ? Math.round(fnum(v) * 10) / 10 + " " + unit : "--"}</b></div>`;
+    const fc = Array.isArray(a.forecast) ? a.forecast.slice(0, 5) : [];
+    const cards = Array.from({ length: 5 }, (_, i) => {
+      const f = fc[i]; if (!f) return `<div class="wc"><span>--</span>${ic("weather-cloudy", 22)}<b>--</b></div>`;
+      const w = WX[f.condition] || WX.cloudy, d = new Date(f.datetime);
+      return `<div class="wc"><span>${isNaN(d) ? "" : d.getDate() + "/" + (d.getMonth() + 1)}</span><span style="color:${w[1]}">${ic("weather-" + w[0], 22)}</span><b>${Number.isFinite(fnum(f.temperature)) ? Math.round(f.temperature) + "°" : "--"}</b></div>`;
+    }).join("");
+    return ftitle(room, name) + fp("wxhero", "left:8px;top:30px;width:200px;height:168px",
+        `<span style="color:${col}">${ic("weather-" + icon, 72)}</span><div class="wv">${esc(vi)}</div>`) +
+      fp("wxtemp", "left:216px;top:30px;width:256px;height:70px", `<b>${Number.isFinite(t) ? Math.round(t) : "--"}</b><span>${esc(u)}</span>`) +
+      fp("wxm", "left:216px;top:106px;width:256px;height:92px",
+        metric("water-percent", "Độ ẩm", a.humidity, "%") + metric("weather-windy", "Gió", a.wind_speed, a.wind_speed_unit || "km/h") + metric("gauge", "Áp suất", a.pressure, a.pressure_unit || "hPa")) +
+      fp("wxs", "left:8px;top:206px;width:464px;height:52px", cards);
+  }
+  if (sm.type === "climate") {
+    const mode = unav ? "off" : s, tt = fnum(a.temperature), ct = fnum(a.current_temperature), mn = fnum(a.min_temp) || 16, mx = fnum(a.max_temp) || 30;
+    const col = { cool: "#38BDF8", heat: "#FB923C", dry: "#2DD4BF", fan_only: "#34D399" }[mode] || "#FBBF24";
+    const modes = (Array.isArray(a.hvac_modes) && a.hvac_modes.length ? a.hvac_modes : ["off", "cool", "heat"]).slice(0, 6);
+    return ftitle(room, name, Number.isFinite(ct) ? `Phòng ${ct.toFixed(1)}°` : "") +
+      fp("cldial", "left:20px;top:36px;width:190px;height:190px", dialSvg((tt - mn) / (mx - mn), col) +
+        `<div class="clc"><small>${HVAC_VI[mode] || mode}</small><b>${Number.isFinite(tt) ? tt.toFixed(tt % 1 ? 1 : 0) + "°" : "--"}</b></div>`) +
+      fp("clpm", "left:28px;top:226px;width:174px", `<span>${ic("minus", 26)}</span><span>${ic("plus", 26)}</span>`) +
+      fp("clmodes", "left:240px;top:44px;width:232px", modes.map((m) =>
+        `<div class="cm ${m === mode ? "on" : ""}" style="${m === mode ? `border-color:${col};color:${col}` : ""}">${ic(HVAC_ICON[m] || "thermostat", 18)}<span>${HVAC_VI[m] || m}</span></div>`).join(""));
+  }
   if (sm.type === "cover") {
     const style = sm.d.cover_style || ((a.device_class && ["curtain", "blind", "shade", "awning"].includes(a.device_class)) ? "curtain_both" : "roller");
     let pos = fnum(a.current_position);
-    if (!Number.isFinite(pos)) pos = s === "open" ? 100 : s === "closed" ? 0 : -1;
-    const roller = style === "roller";
-    const cap = s === "opening" ? "Đang mở" : s === "closing" ? "Đang đóng" : s === "closed" ? "Đã đóng" : (s === "open" && pos === 100) ? "Đã mở" : s === "unavailable" ? "Mất kết nối" : "";
-    const moving = s === "opening" || s === "closing", txt = pos < 0 ? "--" : String(Math.round(pos));
-    body = fp("mbig", `left:${P}px;top:${HEAD}px`, `${txt}<small>%</small>`) +
-      L("mdim", P, HEAD + 66, esc(cap), moving ? "color:#FFB300" : "") +
-      fp("mtrack", `left:${P}px;top:${by - 22}px;width:${w - 2 * P}px`, `<i style="width:${pos < 0 ? 0 : pos}%"></i>`) +
-      btn(roller ? "arrow-up-bold" : "arrow-expand-horizontal", P, by, bw3, 60, "#252D36", "#3AAEFF") +
-      btn("stop", P + bw3 + 8, by, bw3, 60, "#2E2615", "#FFB300") +
-      btn(roller ? "arrow-down-bold" : "arrow-collapse-horizontal", P + 2 * (bw3 + 8), by, bw3, 60, "#252D36", "#8A8CF5");
-  } else if (sm.type === "climate") {
-    const mode = on ? s : "off", tt = fnum(a.temperature), ct = fnum(a.current_temperature);
-    const col = { cool: "#38BDF8", heat: "#F97316", dry: "#2DD4BF", fan_only: "#34D399" }[mode] || "#FBBF24";
-    const status = !st ? "Đang chờ dữ liệu" : unav ? "Mất kết nối" : !on ? "Đã tắt" : Number.isFinite(ct) ? `${HVAC_VI[mode] || mode}  ·  Phòng ${ct.toFixed(0)}°` : (HVAC_VI[mode] || mode);
-    const half = Number.isFinite(tt) && Math.abs(tt - Math.round(tt)) >= 0.05;
-    body = L("mdim", P, HEAD + 2, esc(status), `color:${on ? col : "#93A1AE"};width:${w - 2 * P}px`) +
-      btn("minus", P, HEAD + 22 + 28, 48, 48, "#252D36", "#E8EEF4", 24) + btn("plus", w - P - 48, HEAD + 22 + 28, 48, 48, "#252D36", "#E8EEF4", 24) +
-      fp("mtemp", `left:0;top:${HEAD + 22}px;width:${w}px;color:${on ? "#E8EEF4" : "#5B6773"}`, `${Number.isFinite(tt) ? Math.floor(tt + 0.001) : "--"}<small>${Number.isFinite(tt) ? (half ? ".5°C" : "°C") : "°C"}</small>`) +
-      btn("power", P, by, bw3, 60, on ? "#14532D" : "#252D36", on ? "#4ADE80" : "#93A1AE") +
-      btn(HVAC_ICON[on ? mode : "cool"] || "autorenew", P + bw3 + 8, by, bw3, 60, "#252D36", on ? col : "#5B6773") +
-      btn("fan", P + 2 * (bw3 + 8), by, bw3, 60, "#252D36", on ? "#E8EEF4" : "#5B6773");
-  } else if (sm.type === "weather") {
-    const known = st && !unav, wx = known ? (WX[s] || WX.cloudy) : null;
-    const t = fnum(a.temperature), fc = Array.isArray(a.forecast) && a.forecast[0] ? a.forecast[0] : null;
-    const hi = fc ? fnum(fc.temperature) : NaN, lo = fc ? fnum(fc.templow) : NaN;
-    const sub = Number.isFinite(hi) && Number.isFinite(lo) ? `Cao ${Math.round(hi)}°  ·  Thấp ${Math.round(lo)}°` : "";
-    const num = (v, unit) => Number.isFinite(fnum(v)) ? Math.round(fnum(v)) + unit : "--";
-    body = fp("mwx", `left:${P}px;top:${HEAD}px;color:${wx ? wx[1] : "#5B6773"}`, wx ? ic("weather-" + wx[0], 72) : "") +
-      fp("mbig", `left:${P + 86}px;top:${HEAD - 4}px`, `${Number.isFinite(t) ? Math.round(t) : "--"}<small>°C</small>`) +
-      L("m16", P, HEAD + 80, esc(wx ? wx[2] : "Đang chờ dữ liệu"), `width:${w - 2 * P}px`) + L("mdim", P, HEAD + 104, esc(sub)) +
-      cell("Độ ẩm", num(a.humidity, "%"), P, cy, cw) + cell("Gió", num(a.wind_speed, " km/h"), P + cw + 8, cy, cw);
-  } else if (sm.type === "solar") {
-    const g = (r) => powerW(H, (sm.d.sensors || {})[r]), sv = (r) => fnum(H.states[(sm.d.sensors || {})[r]]?.state);
-    const pv = solarTotal(H, sm.d), gi = g("grid_import_power"), ge = g("grid_export_power"), soc = sv("battery_soc");
-    const gp = Number.isFinite(gi) || Number.isFinite(ge) ? (ge || 0) - (gi || 0) : NaN;
-    const y2 = h - P - 44, y1 = y2 - 52;
-    body = fp("mbig solar", `left:${P}px;top:${HEAD - 6}px;width:${w - 2 * P}px`, esc(fmtP(pv))) + L("mdim", P, HEAD + 58, "Công suất điện mặt trời") +
-      cell("Hôm nay", fmtK(sv("yield_today")), P, y1, cw) + cell("Pin", Number.isFinite(soc) ? Math.round(soc) + "%" : "--", P + cw + 8, y1, cw) +
-      cell("Tải nhà", fmtP(g("load_power")), P, y2, cw) + cell("Lưới điện", Number.isFinite(gp) ? (gp >= 0 ? "Phát " : "Lấy ") + fmtP(Math.abs(gp)) : "--", P + cw + 8, y2, cw);
-  } else {
-    const gh = 38, gy = HEAD + 84, bw = Math.trunc((w - 2 * P - 36) / 7);
-    const bars = Array.from({ length: 7 }, (_, i) => fp("mbar" + (i === 6 ? " last" : ""), `left:${P + i * (bw + 6)}px;top:${gy + gh - Math.round(gh * (0.35 + ((i * 37) % 60) / 100))}px;width:${bw}px;height:${Math.round(gh * (0.35 + ((i * 37) % 60) / 100))}px`, "")).join("");
-    body = fp("mbig energy", `left:${P}px;top:${HEAD - 6}px;width:${w - 2 * P}px`, "-- kWh") + L("mdim", P, HEAD + 58, "Điện năng hôm nay") + bars +
-      cell("Tháng này", "--", P, cy, cw) + cell("Tháng trước", "--", P + cw + 8, cy, cw);
+    if (!Number.isFinite(pos)) pos = s === "open" ? 100 : s === "closed" ? 0 : NaN;
+    const closed = Number.isFinite(pos) ? 100 - pos : 0, FW = 360, FH = PM.H - 34 - 8;
+    let body;
+    if (style === "roller") body = `<div class="roll" style="height:${closed}%"></div>`;
+    else {
+      const l = style === "curtain_right" ? 0 : style === "curtain_both" ? closed / 2 : closed;
+      const r = style === "curtain_left" ? 0 : style === "curtain_both" ? closed / 2 : closed;
+      body = `<div class="cur" style="left:0;width:${l}%"></div><div class="cur" style="right:0;width:${r}%"></div>`;
+    }
+    const btn = (i, t, y, c) => `<div class="cb" style="top:${y}px;color:${c}">${ic(i, 24)}<span>${t}</span></div>`;
+    return ftitle(room, name, Number.isFinite(pos) ? Math.round(pos) + "%" : "--%") +
+      fp("cvf", `left:8px;top:34px;width:${FW}px;height:${FH}px`, `<div class="rail"></div>${body}`) +
+      btn("chevron-up", "MỞ", 34, "#3AAEFF") + btn("stop", "DỪNG", 34 + 72, "#FCD34D") + btn("chevron-down", "ĐÓNG", 34 + 144, "#8A8CF5");
   }
-  const bs = 32;
-  return L("mname", P, 12, esc(sm.name), `width:${w - P - bs - 18}px`) +
-    fp("mopen", `left:${w - 10 - bs}px;top:6px;width:${bs}px;height:${bs}px`, ic("fullscreen", 24)) + body;
+  if (sm.type === "solar") {
+    const g = (r) => powerW(H, (sm.d.sensors || {})[r]);
+    const gi = g("grid_import_power"), ge = g("grid_export_power"), soc = fnum(H.states[(sm.d.sensors || {}).battery_soc]?.state), ld = g("load_power"), pv = solarTotal(H, sm.d);
+    const card = (i, col, label, v, x, y) => fp("sc", `left:${x}px;top:${y}px;width:228px;height:104px`,
+      `<span style="color:${col}">${ic(i, 30)}</span><small>${label}</small><b>${v}</b>`);
+    const grid = Number.isFinite(gi) || Number.isFinite(ge) ? fmtW((gi || 0) - (ge || 0)) : "--";
+    return ftitle(room, name) + card("solar-power", "#FBBF24", "Dàn pin PV", Number.isFinite(pv) ? fmtW(pv) : "--", 8, 32) +
+      card("battery", "#34D399", "Pin lưu trữ", Number.isFinite(soc) ? Math.round(soc) + "%" : "--", 244, 32) +
+      card("transmission-tower", "#60A5FA", "Lưới điện", grid, 8, 144) + card("home-lightning-bolt", "#A78BFA", "Tải nhà", Number.isFinite(ld) ? fmtW(ld) : "--", 244, 144);
+  }
+  /* energy */
+  const bars = Array.from({ length: 30 }, (_, i) => `<i style="height:${18 + ((i * 37) % 64)}%"></i>`).join("");
+  return ftitle(room, name) + fp("eb", "left:8px;top:34px;width:464px;height:200px", bars) +
+    `<div class="fcap" style="left:8px;top:242px;width:464px">Điện năng từng ngày trong tháng - số liệu thật hiện trên màn hình</div>`;
 }
 
 const hhmm = () => { const d = new Date(); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
-
-/* ================= MÀN HÌNH ESP32-P4 1024x600 (firmware Screen Hub HA / sh_ui.cpp + sh_mini.cpp) ================= */
-const P4 = { W: 1024, H: 600, SIDE: 196, BOT: 84, PAD: 16, GAP: 12, COLS: 5, TILE_H: 124, HEADER_H: 40 };
-P4.INNER = P4.W - P4.SIDE - 2 * P4.PAD;                              // 796
-P4.CW = Math.trunc((P4.INNER - (P4.COLS - 1) * P4.GAP) / P4.COLS);   // 149: bề rộng 1 cột
-P4.MINI_W = 2 * P4.CW + P4.GAP; P4.MINI_H = 2 * P4.TILE_H + P4.GAP;  // thẻ mini 2 cột x 2 hàng = 310x260
-
-/* Nhận diện kiểu màn hình theo tên thiết bị khi thêm vào HA: "Screen Hub P4" -> P4 1024x600; "Màn hình HA 4inch" (hoặc tên khác) -> 4 inch 480x320 */
-const modelOf = (title, ver) => (/p4/i.test(String(ver || "")) || /(^|[^a-z0-9])p4([^a-z0-9]|$)/i.test(String(title || ""))) ? "p4" : "s3";
-
-/* Bố cục cột cuộn dọc liên tục - chuyển từ sh_ui_set_layout(): mỗi phòng = tiêu đề 40px + lưới 5 cột (ô trống đầu tiên còn vừa), thẻ mini chiếm 2x2 */
-function columnLayoutP4(rooms) {
-  const items = []; let y = P4.PAD, first = true;
-  rooms.forEach((devs, ri) => {
-    if (!devs.length) return;
-    if (!first) y += P4.GAP;
-    first = false;
-    items.push({ kind: "header", ri, x: P4.PAD, y, w: P4.INNER, h: P4.HEADER_H });
-    y += P4.HEADER_H + P4.GAP;
-    const occ = [], cell = (r, c) => { while (occ.length <= r) occ.push(new Array(P4.COLS).fill(0)); return occ[r][c]; };
-    let rows = 0;
-    devs.forEach((sm, di) => {
-      const w = sm.full ? 2 : Math.max(1, Math.min(P4.COLS, Math.trunc(sm.span / 2))), h = sm.full ? 2 : 1;
-      let r = 0, c = 0, found = false;
-      while (!found) {
-        for (c = 0; c + w <= P4.COLS && !found; c++) {
-          let ok = true;
-          for (let rr = 0; rr < h && ok; rr++) for (let cc = 0; cc < w && ok; cc++) if (cell(r + rr, c + cc)) ok = false;
-          if (ok) { found = true; c--; }
-        }
-        if (!found) r++;
-      }
-      for (let rr = 0; rr < h; rr++) for (let cc = 0; cc < w; cc++) occ[r + rr][c + cc] = 1;
-      rows = Math.max(rows, r + h);
-      items.push({ kind: sm.full ? "page" : "tile", ri, di, x: P4.PAD + c * (P4.CW + P4.GAP), y: y + r * (P4.TILE_H + P4.GAP),
-                   w: w * P4.CW + (w - 1) * P4.GAP, h: h * P4.TILE_H + (h - 1) * P4.GAP });
-    });
-    y += Math.max(1, rows * (P4.TILE_H + P4.GAP) - P4.GAP);
-  });
-  return { items, pages: 1, total: Math.max(P4.H, y + P4.PAD) };
-}
-
-const P4_TINT = { sensor: "#7DD3FC", action: "#C4B5FD", weather: "#7DD3FC", solar: "#FCD34D", energy: "#5EEAD4", cover: "#93C5FD", media: "#C4B5FD" };
-/* Thẻ nhỏ P4 (build_tile + refresh_tile): huy hiệu icon tròn, trạng thái dạng viên thuốc, tên 18px ở đáy */
-function p4TileHtml(it, sm, look, icon, sel) {
-  const w = it.w, sensor = sm.type === "sensor", togOn = sm.type === "toggle" && look.fg === SC.onTxt;
-  const bg = look.bg === SC.off ? "#1E2832" : look.bg;
-  const tint = togOn ? look.fg : sm.type === "fan" && bg === "#0F766E" ? "#5EEAD4" : P4_TINT[sm.type] || look.fg;
-  const state = sm.type === "action" ? "" : sensor
-    ? `<span class="s4v" style="width:${w - 24}px;color:${look.fg}">${esc(look.text)}</span>`
-    : `<span class="s4p" style="max-width:${w - 12 - 46 - 24}px;color:${look.fg};background:rgba(0,0,0,${togOn ? .1 : .3})">${esc(look.text)}</span>`;
-  return `<div class="dv t t4${sel ? " sel" : ""}" data-ri="${it.ri}" data-di="${it.di}" style="left:${it.x}px;top:${it.y}px;width:${w}px;height:${it.h}px;background:${bg};${look.dim ? "opacity:.5;" : ""}">
-    <i class="bdg" style="background:${togOn ? "rgba(0,0,0,.2)" : "rgba(255,255,255,.1)"};color:${tint}"><ha-icon icon="${esc(icon)}"></ha-icon></i>${state}
-    <span class="n4${sensor ? " sn" : ""}" style="width:${w - 24}px;color:${sensor ? SC.dim : look.fg}">${esc(sm.name)}</span></div>`;
-}
-
-const p4Active = (sm) => { const s = sm.st ? String(sm.st.state) : "";
-  return sm.type === "toggle" ? isOn(s) : sm.type === "fan" ? s === "on" : sm.type === "climate" ? !!s && !["off", "unavailable", "unknown"].includes(s) : sm.type === "media" ? s === "playing" : false; };
-
-/* Thanh bên trái: danh sách tầng (+ nút thêm tầng của trình soạn) và khu Cài đặt / chấm kết nối ở đáy */
-function p4SideHtml(floors, cur, active, link) {
-  const ic = (n, px) => `<ha-icon icon="mdi:${n}" style="--mdc-icon-size:${px}px"></ha-icon>`;
-  const list = floors.map((f, i) => `<div class="p4f${i === cur ? " on" : ""}" data-pvf="${i}"><i class="fb">${ic("home", 24)}</i>
-      <span class="fn">${esc(f.name)}</span><span class="fs">${active[i] ? active[i] + " đang bật" : "Tất cả tắt"}</span></div>`).join("")
-    + `<div class="p4f add" data-act="addFloor" title="Thêm tầng">${ic("plus", 22)}<span>Thêm tầng</span></div>`;
-  return `<div class="p4side"><div class="p4fl">${list}</div>
-    <div class="p4bot"><div class="p4gear">${ic("cog", 28)}<span>Cài đặt</span></div><i class="p4dot" style="background:${link}"></i></div></div>`;
-}
-
-/* Thẻ MINI P4 (sh_mini.cpp) 310x260 - toạ độ lấy nguyên từ build_* */
-function p4MiniHtml(sm, w, h, H) {
-  const st = sm.st, a = st?.attributes || {}, s = st ? String(st.state) : "", num = (v) => fnum(v);
-  const unav = !st || s === "unavailable" || s === "unknown";
-  const I = (n, px = 28) => `<ha-icon icon="mdi:${n}" style="--mdc-icon-size:${px}px"></ha-icon>`;
-  const L = (cls, x, y, txt, extra = "") => `<span class="${cls}" style="left:${x}px;top:${y}px;${extra}">${txt}</span>`;
-  const B = (x, y, bw, bh, bg, fg, inner, r) => `<div class="m4b" style="left:${x}px;top:${y}px;width:${bw}px;height:${bh}px;background:${bg};color:${fg};border-radius:${r ?? (Math.min(bw, bh) / 2 >= 24 ? Math.min(bw, bh) / 2 : 14)}px">${inner}</div>`;
-  const chip = (x, y, cw, ch, text, active, onBg, extra = "") => `<div class="m4c" style="left:${x}px;top:${y}px;width:${cw}px;height:${ch}px;background:${active ? onBg : "#1E2832"};color:${active ? "#1B1B1B" : "#E8EEF4"}">${extra}<span>${esc(text)}</span></div>`;
-  const slider = (x, y, sw, col, pct) => `<div class="m4s" style="left:${x}px;top:${y}px;width:${sw}px"><i style="width:${Math.max(0, Math.min(100, pct))}%;background:${col}"></i><b style="left:calc(${Math.max(0, Math.min(100, pct))}% - 14px)"></b></div>`;
-  const cell = (label, v, x, y, cw, ch, fs) => `<div class="m4m" style="left:${x}px;top:${y}px;width:${cw}px;height:${ch}px"><i>${label}</i><b style="font-size:${fs}px;line-height:${Math.round(fs * 1.2)}px">${esc(v)}</b></div>`;
-  let col = "#2A343F", active = false, body = "";
-  const modes = a.supported_color_modes || ["brightness"];
-  if (sm.type === "toggle") {                                       // đèn
-    const on = s === "on", br = Math.round(num(a.brightness) / 255 * 100), canBr = modes.some((m) => m !== "onoff"), canCt = modes.includes("color_temp");
-    const k = num(a.color_temp_kelvin), cid = Number.isFinite(k) ? (k < 3300 ? 0 : k < 4800 ? 1 : 2) : -1;
-    active = on; col = "#FFB300";
-    const pct = !st ? "..." : on ? (canBr ? Math.max(1, br || 50) + "%" : "Bật") : "Tắt", cw3 = Math.trunc((w - 28 - 12) / 3);
-    body = B(14, 60, 64, 64, on ? "#FFB300" : "#1E2832", on ? "#1B1B1B" : "#E8EEF4", I("power")) + L("m4big", 92, 70, pct, `width:${w - 106}px;font-size:34px;line-height:41px`) +
-      (canBr ? slider(18, 142, w - 36, "#FFB300", on ? (br || 50) : 0) : "") +
-      (canCt ? [["Ấm", "#FFB84D"], ["Vừa", "#FFF1D6"], ["Lạnh", "#BFDDFF"]].map(([t, c], i) => chip(14 + i * (cw3 + 6), 182, cw3, 54, t, cid === i, "#FFB300", `<u style="background:${c}"></u>`)).join("") : "");
-  } else if (sm.type === "climate") {
-    const on = !unav && s !== "off" && s !== "", tt = num(a.temperature), ct = num(a.current_temperature);
-    col = on ? { cool: "#38BDF8", heat: "#FB923C", dry: "#2DD4BF", fan_only: "#34D399" }[s] || "#FFB300" : "#4B5563"; active = on;
-    const modesL = (a.hvac_modes || []).filter((m) => m !== "off").slice(0, 4), fans = (a.fan_modes || []).slice(0, 4);
-    const act = a.hvac_action === "cooling" ? "Đang làm lạnh" : a.hvac_action === "heating" ? "Đang sưởi" : a.hvac_action === "drying" ? "Đang hút ẩm" : a.hvac_action === "fan" ? "Đang chạy quạt" : on ? (HVAC_VI[s] || s) : "Đã tắt";
-    const MC = { cool: "#38BDF8", heat: "#FB923C", dry: "#2DD4BF", fan_only: "#34D399" }, FV = { auto: "Auto", low: "Thấp", medium: "Vừa", mid: "Vừa", high: "Cao", quiet: "Êm", silent: "Êm", turbo: "Mạnh", strong: "Mạnh" };
-    const bs = 42, gap = Math.trunc((w - 28 - 5 * bs) / 4), fn = fans.length, fw = Math.trunc((w - 28 - (fn - 1) * 4) / (fn || 1));
-    body = B(14, 58, 54, 54, "#1E2832", "#E8EEF4", I("minus")) + B(w - 68, 58, 54, 54, "#1E2832", "#E8EEF4", I("plus")) +
-      L("m4big c", 72, 62, Number.isFinite(tt) ? tt.toFixed(1) + "°" : "--", `width:${w - 144}px;font-size:40px;line-height:48px;color:${on ? "#E8EEF4" : "#E8EEF4"}`) +
-      L("m4dim c", 14, 120, esc(Number.isFinite(ct) ? `${act} · ${ct.toFixed(1)}°C` : act), `width:${w - 28}px`) +
-      B(14, 148, bs, bs, on ? col : "#1E2832", on ? "#1B1B1B" : "#E8EEF4", I("power", 24)) +
-      modesL.map((m, i) => B(14 + (i + 1) * (bs + gap), 148, bs, bs, m === s ? (MC[m] || "#FFB300") : "#1E2832", m === s ? "#1B1B1B" : "#E8EEF4", I(HVAC_ICON[m] || "autorenew", 24))).join("") +
-      fans.map((f, i) => chip(14 + i * (fw + 4), 200, fw, 40, FV[f] || f, f === a.fan_mode, "#4C8DFF")).join("");
-  } else if (sm.type === "cover") {
-    let pos = num(a.current_position);
-    if (!Number.isFinite(pos)) pos = s === "open" ? 100 : s === "closed" ? 0 : -1;
-    const moving = s === "opening" || s === "closing", bw3 = Math.trunc((w - 28 - 12) / 3);
-    col = "#4C8DFF"; active = moving || pos > 0;
-    body = L("m4big", 14, 60, !st ? "..." : s === "opening" ? "Đang mở" : s === "closing" ? "Đang đóng" : pos >= 0 ? Math.round(pos) + "%" : esc(s), `width:${w - 28}px;font-size:40px;line-height:48px`) +
-      ["arrow-up", "stop", "arrow-down"].map((n, i) => B(14 + i * (bw3 + 6), 116, bw3, 56, "#1E2832", "#E8EEF4", I(n), 14)).join("") +
-      (Number.isFinite(num(a.current_position)) ? slider(18, 204, w - 36, "#4C8DFF", Math.max(0, pos)) : "");
-  } else if (sm.type === "fan") {
-    const on = s === "on", feat = num(a.supported_features) || 0, p = num(a.percentage), cw3 = Math.trunc((w - 28 - 12) / 3);
-    const osc = (feat & 2) > 0, presets = (feat & 8) ? (a.preset_modes || []).slice(0, osc ? 2 : 3) : [];
-    col = "#2DD4BF"; active = on;
-    const chips = [...(osc ? [["Đảo gió", a.oscillating === true]] : []), ...presets.map((x) => [x, x === a.preset_mode])];
-    body = B(14, 60, 64, 64, on ? "#2DD4BF" : "#1E2832", on ? "#1B1B1B" : "#E8EEF4", I("power")) +
-      L("m4big", 92, 70, !st ? "..." : !on ? "Tắt" : Number.isFinite(p) ? Math.round(p) + "%" : "Bật", `width:${w - 106}px;font-size:34px;line-height:41px`) +
-      ((feat & 1) ? slider(18, 142, w - 36, "#2DD4BF", Number.isFinite(p) ? p : 0) : "") +
-      chips.map(([t, on2], i) => chip(14 + i * (cw3 + 6), 182, cw3, 54, t, on2, "#2DD4BF")).join("");
-  } else if (sm.type === "media") {
-    const playing = s === "playing" || s === "buffering", off = s === "off" || s === "standby" || s === "unavailable", feat = num(a.supported_features) || 0;
-    const pos = num(a.media_position), dur = num(a.media_duration), vol = num(a.volume_level), sx = Math.trunc((w - 196) / 2);
-    col = "#C4B5FD"; active = playing;
-    body = L("m4t", 14, 58, esc(a.media_title || (off ? "Loa đang tắt" : playing ? "Đang phát" : "Sẵn sàng")), `width:${w - 28}px`) +
-      L("m4dim", 14, 86, esc(a.media_artist || ""), `width:${w - 28}px`) +
-      `<div class="m4bar" style="left:14px;top:116px;width:${w - 28}px"><i style="width:${dur > 0 && pos >= 0 ? Math.min(100, pos * 100 / dur) : 0}%"></i></div>` +
-      B(sx, 136, 52, 52, "#1E2832", "#E8EEF4", I("skip-previous"), 14).replace("m4b\"", `m4b" data-off="${(feat & 16) ? 0 : 1}"`) +
-      B(sx + 66, 130, 64, 64, playing ? "#C4B5FD" : "#1E2832", playing ? "#1B1B1B" : "#E8EEF4", I(playing ? "pause" : "play")) +
-      B(sx + 144, 136, 52, 52, "#1E2832", "#E8EEF4", I("skip-next"), 14) + slider(18, 216, w - 36, "#C4B5FD", Number.isFinite(vol) ? vol * 100 : 0);
-  } else if (sm.type === "weather") {
-    const wx = !unav ? (WX[s] || WX.cloudy) : null, t = num(a.temperature), fc = Array.isArray(a.forecast) && a.forecast[0] ? a.forecast[0] : null;
-    const hi = fc ? num(fc.temperature) : NaN, lo = fc ? num(fc.templow) : NaN, f = num(a.apparent_temperature), cw2 = Math.trunc((w - 28 - 8) / 2);
-    const n = (v, u) => Number.isFinite(num(v)) ? Math.round(num(v)) + u : "--";
-    col = "#38BDF8";
-    body = `<span class="m4wx" style="left:14px;top:58px;color:${wx ? wx[1] : "#E8EEF4"}">${wx ? I("weather-" + wx[0], 30) : ""}</span>` +
-      L("m4big", 64, 52, Number.isFinite(t) ? Math.round(t) + "°C" : "--", `width:${w - 78}px;font-size:40px;line-height:48px`) + L("m4dim", 14, 100, esc(wx ? wx[2] : s), `width:${w - 28}px`) +
-      [["Độ ẩm", n(a.humidity, "%")], ["Gió", n(a.wind_speed, " km/h")], ["Cao / Thấp", Number.isFinite(hi) && Number.isFinite(lo) ? `${Math.round(hi)}° / ${Math.round(lo)}°` : "--"], ["Cảm giác", Number.isFinite(f) ? Math.round(f) + "°C" : "--"]]
-        .map(([l, v], i) => cell(l, v, 14 + (i % 2) * (cw2 + 8), 126 + Math.trunc(i / 2) * 64, cw2, 58, 20)).join("");
-  } else if (sm.type === "solar") {
-    const g = (r) => powerW(H, (sm.d.sensors || {})[r]), sv = (r) => num(H.states[(sm.d.sensors || {})[r]]?.state), pv = solarTotal(H, sm.d), soc = sv("battery_soc");
-    const gp = Number.isFinite(g("grid_import_power")) || Number.isFinite(g("grid_export_power")) ? Math.abs((g("grid_export_power") || 0) - (g("grid_import_power") || 0)) : NaN, cw2 = Math.trunc((w - 28 - 8) / 2);
-    col = "#FBBF24"; active = Number.isFinite(pv) && pv > 50;
-    body = [["Tấm pin", fmtP(pv)], ["Pin lưu trữ", Number.isFinite(soc) ? Math.round(soc) + "%" : "--"], ["Lưới điện", fmtP(gp)], ["Tải nhà", fmtP(g("load_power"))]]
-      .map(([l, v], i) => cell(l, v, 14 + (i % 2) * (cw2 + 8), 58 + Math.trunc(i / 2) * 98, cw2, 90, 26)).join("");
-  } else {
-    const cw2 = Math.trunc((w - 28 - 8) / 2); col = "#2DD4BF";
-    body = cell("Hôm nay", "-- kWh", 14, 58, w - 28, 88, 34) + cell("Tháng này", "-- kWh", 14, 154, cw2, 82, 22) + cell("Tháng trước", "-- kWh", 14 + cw2 + 8, 154, cw2, 82, 22);
-  }
-  const icon = sm.icon, ok = (c) => c;
-  return `<div class="m4card" style="box-shadow:inset 0 0 0 ${active ? 2 : 1}px ${active ? col : "#2A343F"}">
-    <i class="bdg4" style="color:${active ? col : SC.dim}"><ha-icon icon="${esc(icon)}"></ha-icon></i>
-    <span class="m4n" style="width:${w - 52 - 66}px">${esc(sm.name)}</span>
-    <div class="m4x">${I("fullscreen", 24)}</div>${body}</div>`;
-}
-
-/* Màu thẻ nhỏ P4: giống S3 nhưng nền "tắt" là #1E2832 (xử lý trong p4TileHtml) */
-const p4Look = (sm, H) => tileLook(sm, H);
 
 class ScreenHubPanel extends HTMLElement {
   set hass(h) { this._hass = h; if (!this._init) { this._init = true; this._boot(); } else this._schedPv(); }
@@ -459,7 +298,7 @@ class ScreenHubPanel extends HTMLElement {
     const root = this.attachShadow({ mode: "open" });
     this.s = { entries: [], entry: null, layout: { floors: [] }, floor: 0, icons: [], dirty: false,
                picker: null, solarCfg: null, energyCfg: null, energyAll: false, msg: "",
-               addTo: null, addQ: "", pvScroll: 0, pvFloor: -1, pvJump: false, sel: null, selRoom: null };
+               addTo: null, addQ: "", pvIdx: 0, pvFloor: -1, pvDir: 0, pvJump: false, sel: null, selRoom: null };
     this._iconSet = new Set();
     /* Sự kiện uỷ quyền: nút có data-act, ô nhập có data-f; giữ nguyên sau mỗi lần dựng lại giao diện */
     root.addEventListener("click", (e) => { const b = e.target.closest("[data-act]"); if (b) this._act(b.dataset.act); });
@@ -483,9 +322,7 @@ class ScreenHubPanel extends HTMLElement {
 
   async _load(entry_id) {
     const r = await this._hass.callWS({ type: "screen_hub/get", entry_id });
-    this.s.entry = entry_id; this.s.layout = r.layout; this.s.modelOv = "";
-    try { this.s.modelOv = localStorage.getItem("screen_hub_model_" + entry_id) || ""; } catch (e) { /* bỏ qua */ }
-    this.s.pvFloor = -1; this.s.floor = 0; this.s.dirty = false; this.s.sel = this.s.selRoom = null;
+    this.s.entry = entry_id; this.s.layout = r.layout; this.s.floor = 0; this.s.dirty = false; this.s.sel = this.s.selRoom = null;
     this.s.layout.floors.forEach((f) => { f.rooms ||= []; f.rooms.forEach((r2) => r2.devices ||= []); });
   }
 
@@ -495,23 +332,6 @@ class ScreenHubPanel extends HTMLElement {
       this.s.dirty = false; this.s.msg = "Đã lưu và gửi xuống màn hình ✔";
     } catch (e) { this.s.msg = "Lỗi: " + (e.message || e.code); }
     this._render();
-  }
-
-  /* Đồng bộ: chép bố cục của màn hình đang mở sang mọi màn hình khác. Chỉ chạy khi người dùng bấm nút. */
-  async _sync() {
-    const s = this.s, others = s.entries.filter((e) => e.entry_id !== s.entry);
-    if (!others.length) return;
-    const src = s.entries.find((e) => e.entry_id === s.entry);
-    const names = others.map((e) => "• " + e.title).join("\n");
-    if (!confirm(`Đồng bộ bố cục của "${src ? src.title : ""}" sang ${others.length} màn hình khác?\n\n${names}\n\nBố cục hiện có của các màn hình này sẽ bị thay thế.`)) return;
-    s.syncing = true; this._render();
-    try {
-      const r = await this._hass.callWS({ type: "screen_hub/sync", entry_id: s.entry, layout: s.layout });
-      s.dirty = false;
-      s.msg = r.failed && r.failed.length ? `Lỗi: đồng bộ được ${r.synced.length}, thất bại ${r.failed.length} màn hình`
-        : `Đã đồng bộ ${r.synced.length} màn hình ✔`;
-    } catch (e) { s.msg = "Lỗi: " + (e.message || e.code); }
-    s.syncing = false; this._render();
   }
 
   _touch() { this.s.dirty = true; this.s.msg = ""; this._render(); }
@@ -560,7 +380,6 @@ class ScreenHubPanel extends HTMLElement {
       .top{position:sticky;top:0;z-index:3;margin:0 -16px;padding:8px 16px;background:var(--primary-background-color)}
       .tb{display:flex;gap:10px;align-items:center}
       .tb select{flex:1 1 auto;max-width:340px;font-weight:500}
-      .tb select#model{flex:0 1 auto;max-width:300px;font-weight:400}
       .tb .sp{flex:1}
       button,input,select{font:inherit;font-size:14px;color:inherit}
       button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:var(--ctl);padding:0 14px;
@@ -627,8 +446,8 @@ class ScreenHubPanel extends HTMLElement {
       .chip.ok{background:color-mix(in srgb,var(--success-color,#43a047) 20%,transparent);color:var(--success-color,#2e7d32)}
       .pvbody{--k:1;display:flex;justify-content:center}
       .bezel{padding:12px;border-radius:20px;background:linear-gradient(145deg,#2d333b,#14171b);box-shadow:0 8px 24px #0005,inset 0 0 0 1px #ffffff14}
-      .scrbox{width:calc(var(--sw,480) * 1px * var(--k));height:calc(var(--sh,320) * 1px * var(--k));overflow:hidden;border-radius:4px;background:#000;box-shadow:0 0 0 2px #000}
-      .scr{position:relative;width:calc(var(--sw,480) * 1px);height:calc(var(--sh,320) * 1px);transform:scale(var(--k));transform-origin:0 0;overflow:hidden;
+      .scrbox{width:calc(480px * var(--k));height:calc(320px * var(--k));overflow:hidden;border-radius:4px;background:#000;box-shadow:0 0 0 2px #000}
+      .scr{position:relative;width:480px;height:320px;transform:scale(var(--k));transform-origin:0 0;overflow:hidden;
            background:#10151A;color:#E8EEF4;font-family:Roboto,"Segoe UI",system-ui,sans-serif;user-select:none;-webkit-user-select:none}
       .sbar{position:absolute;left:0;top:0;width:480px;height:40px;background:#1A2027}
       .ptabs{position:absolute;left:0;top:0;width:330px;height:40px;display:flex;align-items:center;gap:6px;padding:0 6px;overflow-x:auto;scrollbar-width:none}
@@ -642,19 +461,17 @@ class ScreenHubPanel extends HTMLElement {
       .scr .clk{position:absolute;right:46px;top:0;line-height:40px;font-size:20px}
       .scr .wifi{position:absolute;right:6px;top:4px;display:flex}
       .scr .wifi ha-icon{--mdc-icon-size:32px}
-      .tvw{position:absolute;left:0;top:40px;width:480px;height:280px;overflow:hidden}
-      .tv{position:absolute;inset:0;overflow-x:hidden;overflow-y:scroll;scrollbar-width:none;overscroll-behavior:contain;touch-action:pan-y;scroll-snap-type:y mandatory}
-      .tv.free{scroll-snap-type:none}
-      .tv::-webkit-scrollbar{display:none}
-      .pg{position:relative;width:480px}
-      .snap{position:absolute;left:0;width:1px;height:280px;scroll-snap-align:start;pointer-events:none}
-      .dots{position:absolute;right:2px;top:0;bottom:0;width:4px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;pointer-events:none}
-      .dots i{width:4px;height:4px;border-radius:2px;background:#E8EEF4;opacity:.5}
-      .dots i.on{height:16px;opacity:1}
+      .tv{position:absolute;left:0;top:40px;width:480px;height:266px;overflow:hidden}
+      .pg{position:absolute;inset:0}
+      .pg.nx{animation:pgN .2s ease-out}
+      .pg.pv{animation:pgP .2s ease-out}
+      @keyframes pgN{from{transform:translateX(48px);opacity:.15}}
+      @keyframes pgP{from{transform:translateX(-48px);opacity:.15}}
       .dv{position:absolute}
       .t{border-radius:12px;overflow:hidden;cursor:grab;transition:filter .12s}
       .t:hover{filter:brightness(1.15)}
       .t.sel{box-shadow:0 0 0 2px #10151A,0 0 0 4px #fff}
+      .fp.sel{outline:2px solid #fff;outline-offset:-3px}
       .dv.dragging{opacity:.28}
       .ghost{position:fixed!important;z-index:30;pointer-events:none;opacity:.9;transform-origin:0 0;box-shadow:0 12px 26px #000a;
              font-family:Roboto,"Segoe UI",system-ui,sans-serif;color:#E8EEF4}
@@ -668,6 +485,10 @@ class ScreenHubPanel extends HTMLElement {
       .h{position:absolute;font-size:16px;line-height:19px;color:#3D8BFD;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
       .h:hover{text-decoration:underline;text-underline-offset:3px}
       .h.sel{color:#fff;font-weight:500;text-decoration:underline;text-underline-offset:3px}
+      .foot{position:absolute;left:0;right:0;bottom:5px;height:6px;display:flex;justify-content:center;gap:8px}
+      .pd{position:relative;width:6px;height:6px;border-radius:3px;background:#3A4553;cursor:pointer}
+      .pd.on{width:18px;background:#3D8BFD}
+      .pd::after{content:"";position:absolute;inset:-8px -4px}
       .ins{position:absolute;z-index:5;border-radius:2px;background:#3D8BFD;box-shadow:0 0 8px #3D8BFD;pointer-events:none}
       .emp{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:0 24px;text-align:center;
            font-size:16px;line-height:21px;color:#93A1AE}
@@ -688,25 +509,7 @@ class ScreenHubPanel extends HTMLElement {
       .pvhint{margin-top:6px;text-align:center;font-size:12px;line-height:1.5;color:var(--secondary-text-color)}
 
       /* trang toàn màn hình */
-      .fp.mini{background:#1A2027;border-radius:16px;overflow:hidden;box-shadow:inset 0 0 0 1px #2A333D;cursor:grab}
-      .fp.mini.sel{box-shadow:inset 0 0 0 1px #2A333D,0 0 0 2px #fff}
-      .fp.mini>*{position:absolute}
-      .mname{font-size:16px;line-height:19px;color:#E8EEF4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-      .mopen{display:flex;align-items:center;justify-content:center;border-radius:16px;background:#252D36;color:#E8EEF4}
-      .mdim{font-size:14px;line-height:17px;color:#93A1AE;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-      .m16{font-size:16px;line-height:19px;color:#E8EEF4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-      .mbig,.mtemp{font-size:48px;line-height:58px;font-weight:500;color:#E8EEF4;white-space:nowrap}
-      .mbig small,.mtemp small{font-size:20px;font-weight:400;color:#93A1AE;margin-left:3px}
-      .mtemp{text-align:center}
-      .mbig.solar{color:#FBBF24}.mbig.energy{color:#34D399}
-      .mb{display:flex;align-items:center;justify-content:center}
-      .mtrack{height:8px;border-radius:4px;background:#2B3440;overflow:hidden}
-      .mtrack i{display:block;height:100%;border-radius:4px;background:#3AAEFF}
-      .mc{height:44px;border-radius:12px;background:#252D36;padding:4px 10px;overflow:hidden}
-      .mc i{display:block;font-style:normal;font-size:14px;line-height:17px;color:#93A1AE}
-      .mc b{display:block;font-weight:400;font-size:16px;line-height:19px;margin-top:1px;color:#E8EEF4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-      .mbar{border-radius:2px;background:#2F5F54}.mbar.last{background:#34D399}
-
+      .fp{background:#10151A}
       .fp>div{position:absolute}
       .ft{font-size:16px;line-height:19px;color:#3D8BFD;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       .fr{right:8px;top:5px;font-size:16px;line-height:19px;color:#E8EEF4}
@@ -725,10 +528,6 @@ class ScreenHubPanel extends HTMLElement {
       .wxs{display:flex;gap:8px}
       .wc{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:10px;font-size:12px;line-height:1.15;color:#94A3B8}
       .wc b{font-size:14px;font-weight:500;color:#F8FAFC}
-      .clf{border-radius:12px;background:#141922;border:1px solid #1E2733}
-      .cpm{position:absolute;display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:20px;background:#252D36;color:#E8EEF4}
-      .cb2{display:flex;align-items:center;justify-content:center;border-radius:12px;background:#252D36;color:#E8EEF4}
-      .fr small{font-size:12px;color:#93A1AE}
       .cldial{display:flex;align-items:center;justify-content:center}
       .clc{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
       .clc small{font-size:14px;color:#94A3B8}
@@ -741,74 +540,12 @@ class ScreenHubPanel extends HTMLElement {
       .rail{left:0;right:0;top:0;height:10px;background:#3A4553}
       .roll{left:0;right:0;top:0;background:repeating-linear-gradient(#556070 0 10px,#3A4553 10px 12px)}
       .cur{top:10px;bottom:0;background:linear-gradient(90deg,#6D5BD0,#4C3FA8)}
-            .sc{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border-radius:12px}
+      .cb{left:380px;width:92px;height:64px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border-radius:12px;font-size:13px;font-weight:500}
+      .sc{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border-radius:12px}
       .sc small{font-size:13px;color:#94A3B8}
       .sc b{font-size:28px;line-height:32px;font-weight:500;color:#F8FAFC}
       .eb{display:flex;align-items:flex-end;gap:3px;padding:10px;border-radius:12px}
       .eb i{flex:1;border-radius:2px 2px 0 0;background:#14B8A6;opacity:.4}
-      /* ===== Màn hình P4 1024x600 ===== */
-      .scr.p4{background:#0B1015}
-      .p4side{position:absolute;left:0;top:0;width:196px;height:600px;background:#0E141A;box-shadow:inset -1px 0 0 #1D2630}
-      .p4fl{position:absolute;left:0;top:0;width:195px;height:516px;padding:10px;display:flex;flex-direction:column;gap:10px;overflow-y:auto;scrollbar-width:none}
-      .p4fl::-webkit-scrollbar{display:none}
-      .p4f{position:relative;flex:0 0 72px;width:175px;height:72px;border-radius:18px;background:#161D26;box-shadow:inset 0 0 0 1px #2A3541;cursor:pointer}
-      .p4f:hover{filter:brightness(1.15)}
-      .p4f.on{background:#4C8DFF;box-shadow:inset 0 0 0 1px #7FAEFF}
-      .p4f .fb{position:absolute;left:8px;top:18px;width:36px;height:36px;border-radius:18px;background:rgba(255,255,255,.1);display:flex;align-items:center;justify-content:center;color:#E8EEF4}
-      .p4f.on .fb{background:rgba(255,255,255,.2);color:#fff}
-      .p4f .fn,.p4f .fs{position:absolute;left:52px;width:119px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-      .p4f .fn{top:13px;font-size:20px;line-height:24px;color:#E8EEF4}
-      .p4f .fs{top:41px;font-size:16px;line-height:19px;color:#93A1AE}
-      .p4f.on .fn{color:#fff}.p4f.on .fs{color:#DCE8FF}
-      .p4f.add{display:flex;align-items:center;justify-content:center;gap:8px;background:transparent;box-shadow:inset 0 0 0 1.5px #3A4553;color:#93A1AE;font-size:16px}
-      .p4bot{position:absolute;left:0;bottom:0;width:195px;height:84px;box-shadow:inset 0 1px 0 #1D2630}
-      .p4gear{position:absolute;left:10px;top:16px;width:175px;height:52px;border-radius:16px;background:#1E2832;display:flex;align-items:center;justify-content:center;gap:10px;font-size:20px;color:#E8EEF4}
-      .p4dot{position:absolute;left:167px;top:36px;width:12px;height:12px;border-radius:6px}
-      .tvw.p4c{left:196px;top:0;width:828px;height:600px}
-      .tv.p4{scroll-snap-type:none}
-      .bezel.p4b{border-radius:26px}
-      .t4{border-radius:20px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.1)}
-      .t4.sel{box-shadow:inset 0 0 0 1px rgba(255,255,255,.1),0 0 0 2px #0B1015,0 0 0 4px #fff}
-      .t4 .bdg{position:absolute;left:12px;top:12px;width:46px;height:46px;border-radius:23px;display:flex;align-items:center;justify-content:center}
-      .t4 .bdg ha-icon{--mdc-icon-size:32px}
-      .s4p{position:absolute;right:12px;top:18px;padding:3px 9px;border-radius:11px;font-size:16px;line-height:19px;white-space:nowrap;overflow:hidden}
-      .s4v{position:absolute;left:14px;top:52px;font-size:28px;line-height:34px;white-space:nowrap;overflow:hidden}
-      .n4{position:absolute;left:14px;bottom:12px;height:44px;font-size:18px;line-height:21px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
-      .n4.sn{height:auto;bottom:8px;font-size:16px;line-height:19px;white-space:nowrap;display:block;text-overflow:ellipsis}
-      .h.p4h{display:flex;align-items:center;gap:16px;height:40px;font-size:22px;line-height:26px;color:#E8EEF4;overflow:visible;text-overflow:clip;padding:0 4px;box-sizing:border-box}
-      .h.p4h:hover{text-decoration:none}
-      .h.p4h b{font-weight:400;white-space:nowrap}
-      .h.p4h.sel b{text-decoration:underline;text-underline-offset:4px}
-      .h.p4h .ln{flex:1;height:1px;background:#253039}
-      .h.p4h span{font-size:16px;color:#93A1AE;white-space:nowrap}
-      .fp.mini4{background:#161D26;border-radius:20px;overflow:hidden;cursor:grab}
-      .fp.mini4.sel{box-shadow:0 0 0 2px #0B1015,0 0 0 4px #fff}
-      .m4card{position:absolute;inset:0;border-radius:20px}
-      .m4card>*{position:absolute}
-      .bdg4{left:12px;top:7px;width:38px;height:38px;border-radius:19px;background:rgba(255,255,255,.1);display:flex;align-items:center;justify-content:center}
-      .bdg4 ha-icon{--mdc-icon-size:32px}
-      .m4n{left:60px;top:12px;font-size:20px;line-height:24px;color:#E8EEF4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-      .m4x{right:8px;top:7px;width:36px;height:36px;display:flex;align-items:center;justify-content:center;color:#E8EEF4}
-      .m4big,.m4t,.m4dim{color:#E8EEF4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-      .m4big.c,.m4dim.c{text-align:center}
-      .m4t{font-size:20px;line-height:24px}
-      .m4dim{font-size:16px;line-height:19px;color:#93A1AE}
-      .m4b{position:absolute;display:flex;align-items:center;justify-content:center}
-      .m4b[data-off="1"]{opacity:.4}
-      .m4c{position:absolute;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:16px;overflow:hidden}
-      .m4c u{position:absolute;top:8px;left:50%;margin-left:-5px;width:10px;height:10px;border-radius:5px}
-      .m4c span{position:relative;max-width:calc(100% - 6px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:var(--cy,0)}
-      .m4c u+span{margin-top:8px}
-      .m4s{position:absolute;height:16px;border-radius:8px;background:#2A343F}
-      .m4s i{position:absolute;left:0;top:0;bottom:0;border-radius:8px}
-      .m4s b{position:absolute;top:-6px;width:28px;height:28px;border-radius:14px;background:#E8EEF4}
-      .m4bar{position:absolute;height:5px;border-radius:3px;background:#2A343F;overflow:hidden}
-      .m4bar i{display:block;height:100%;background:#C4B5FD}
-      .m4wx{position:absolute;display:flex}
-      .m4m{position:absolute;border-radius:12px;background:#232C36;overflow:hidden}
-      .m4m i{position:absolute;left:10px;top:6px;right:6px;font-style:normal;font-size:16px;line-height:19px;color:#93A1AE;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-      .m4m b{position:absolute;left:10px;right:6px;bottom:6px;font-weight:400;color:#E8EEF4;white-space:nowrap;overflow:hidden}
-
       /* ===== Bảng thuộc tính ===== */
       .insp{display:flex;flex-direction:column;gap:12px}
       .crumb{font-size:12px;color:var(--secondary-text-color);display:flex;flex-wrap:wrap;gap:4px;align-items:center;min-height:18px}
@@ -829,8 +566,6 @@ class ScreenHubPanel extends HTMLElement {
       .ihint{margin:0;font-size:12.5px;line-height:1.55;color:var(--secondary-text-color)}
       .ihint b{color:var(--primary-text-color);font-weight:500}
       .sep{height:1px;background:var(--line);margin:2px 0}
-      .onlyfree{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;color:var(--secondary-text-color);cursor:pointer}
-      .onlyfree input{height:auto;width:16px;margin:0}
       .addlist{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
       .addlist button{flex:1 1 auto}
       @media (max-width:600px){
@@ -849,12 +584,7 @@ class ScreenHubPanel extends HTMLElement {
     <div class="top">
       <div class="tb">
         <select id="entry">${s.entries.map((e) => `<option value="${e.entry_id}" ${e.entry_id === s.entry ? "selected" : ""}>${esc(e.title)}</option>`).join("")}</select>
-        <select id="model" title="Kiểu màn hình mô phỏng (mặc định tự nhận theo tên thiết bị)">
-          <option value="auto" ${!s.modelOv ? "selected" : ""}>Tự nhận diện (${this._model() === "p4" ? "P4 1024×600" : "4 inch 480×320"})</option>
-          <option value="s3" ${s.modelOv === "s3" ? "selected" : ""}>Màn hình HA 4inch · 480×320</option>
-          <option value="p4" ${s.modelOv === "p4" ? "selected" : ""}>Screen Hub P4 · 1024×600</option></select>
         <span class="sp"></span>
-        ${s.entries.length > 1 ? `<button id="sync" ${s.syncing ? "disabled" : ""} title="Chép bố cục màn hình này sang tất cả màn hình khác. Không bấm thì mỗi màn hình dùng bố cục riêng.">⇄ Đồng bộ</button>` : ""}
         <button class="save" id="save" title="Lưu &amp; gửi xuống màn hình" ${s.dirty ? "" : "disabled"}>Lưu</button>
       </div>
     </div>
@@ -882,7 +612,7 @@ class ScreenHubPanel extends HTMLElement {
   /* ================= MÀN HÌNH MÔ PHỎNG ================= */
   /* Thiết bị trong layout -> mô tả để vẽ (tên, icon, trạng thái HA hiện tại) */
   _sim(d) {
-    const sm = simDev(d, this._model() === "p4"), st = this._hass.states[d.entity_id], dm = d.entity_id.split(".")[0];
+    const sm = simDev(d), st = this._hass.states[d.entity_id], dm = d.entity_id.split(".")[0];
     sm.st = st;
     sm.name = d.name || st?.attributes?.friendly_name || d.entity_id.slice(d.entity_id.indexOf(".") + 1);
     const icon = d.icon || DEFAULT_ICON[dm] || "mdi:eye";
@@ -901,31 +631,27 @@ class ScreenHubPanel extends HTMLElement {
       ${icon}${state}<span class="tn${two ? " two" : ""}" style="color:${L.nameC};bottom:${two ? 4 : 6}px">${esc(sm.name)}</span></div>`;
   }
 
-  /* Kiểu màn hình đang mô phỏng: "p4" (1024x600) hoặc "s3" (4 inch 480x320). Ưu tiên lựa chọn thủ công, sau đó tên thiết bị trên HA */
-  _model() {
-    const s = this.s, e = s.entries.find((x) => x.entry_id === s.entry);
-    if (s.modelOv === "p4" || s.modelOv === "s3") return s.modelOv;
-    return e ? modelOf(e.title, e.ver) : "s3";
-  }
-
   _pvHtml() {
     if (!this._iconSet || !this._iconSet.size) return "";
-    const s = this.s, floors = s.layout.floors, f = this._floor, p4 = this._model() === "p4";
-    if (s.pvFloor !== s.floor) { s.pvFloor = s.floor; s.pvScroll = 0; }
+    const s = this.s, floors = s.layout.floors, f = this._floor;
+    if (s.pvFloor !== s.floor) { s.pvFloor = s.floor; s.pvIdx = 0; }
     const sims = f ? f.rooms.map((r) => r.devices.map((d) => this._sim(d))) : [];
-    const col = f ? (p4 ? columnLayoutP4(sims) : columnLayout(sims)) : { items: [], pages: 1, total: p4 ? P4.H : PM.H };
+    const pages = f ? paginateFloor(sims) : [[]];
     const loc = this._loc();
-    this._jump = s.pvJump; s.pvJump = false;                   // vừa thêm / di chuyển / chọn từ bảng: cuộn tới mục đó
-    this._pv = { col, sims, f };
-    const body = col.items.map((it) => {
+    if (s.pvJump && loc) {                                      // vừa thêm / di chuyển / chọn từ bảng: nhảy tới trang chứa mục đó
+      const i = pages.findIndex((pg) => pg.some((it) => it.ri === loc.ri && (loc.di < 0 ? it.kind === "header" : it.kind !== "header" && it.di === loc.di)));
+      if (i >= 0) s.pvIdx = i;
+    }
+    s.pvJump = false;
+    s.pvIdx = Math.max(0, Math.min(pages.length - 1, s.pvIdx || 0));
+    this._pv = { pages, sims, f };
+    const pg = pages[s.pvIdx] || [], total = pages.length, dir = s.pvDir; s.pvDir = 0;
+    const body = pg.map((it) => {
       if (it.kind === "header")
-        return p4
-          ? `<div class="h p4h${loc && loc.di < 0 && loc.ri === it.ri ? " sel" : ""}" data-ri="${it.ri}" title="Bấm để sửa phòng" style="left:${it.x}px;top:${it.y}px;width:${it.w}px"><b>${esc(f.rooms[it.ri].name)}</b><i class="ln"></i><span>${f.rooms[it.ri].devices.length} thiết bị</span></div>`
-          : `<div class="h${loc && loc.di < 0 && loc.ri === it.ri ? " sel" : ""}" data-ri="${it.ri}" title="Bấm để sửa phòng" style="left:${it.x + 2}px;top:${it.y + 1}px;width:${it.w}px">${esc(f.rooms[it.ri].name)}${it.cont ? " (tiếp)" : ""}</div>`;
+        return `<div class="h${loc && loc.di < 0 && loc.ri === it.ri ? " sel" : ""}" data-ri="${it.ri}" title="Bấm để sửa phòng" style="left:${it.x + 2}px;top:${it.y + 1}px;width:${it.w}px">${esc(f.rooms[it.ri].name)}${it.cont ? " (tiếp)" : ""}</div>`;
       const sm = sims[it.ri][it.di], sel = !!loc && loc.di >= 0 && loc.ri === it.ri && loc.di === it.di;
       if (it.kind === "page")
-        return `<div class="dv fp ${p4 ? "mini4" : "mini"}${sel ? " sel" : ""}" data-ri="${it.ri}" data-di="${it.di}" style="left:${it.x}px;top:${it.y}px;width:${it.w}px;height:${it.h}px">${p4 ? p4MiniHtml(sm, it.w, it.h, this._hass) : miniHtml(sm, it.w, it.h, this._hass)}</div>`;
-      if (p4) return p4TileHtml(it, sm, p4Look(sm, this._hass), sm.icon, sel);
+        return `<div class="dv fp${sel ? " sel" : ""}" data-ri="${it.ri}" data-di="${it.di}" style="left:0;top:0;width:${it.w}px;height:${it.h}px">${fullHtml(sm, f.rooms[it.ri].name, sm.name, this._hass)}</div>`;
       return this._tileHtml(it, sm, sel);
     }).join("");
     const nDev = f ? f.rooms.reduce((n, r) => n + r.devices.length, 0) : 0;
@@ -934,42 +660,37 @@ class ScreenHubPanel extends HTMLElement {
       : f && !nDev ? `<div class="emp hint"><div>${f.rooms.length ? "Tầng này chưa có thiết bị." : "Tầng này chưa có phòng."}</div>
           <div class="ebtn" data-act="${f.rooms.length ? "addDev" : "addRoom"}">${f.rooms.length ? "+ Thêm thiết bị" : "+ Thêm phòng"}</div></div>` : "";
     const ent = s.entries.find((e) => e.entry_id === s.entry), link = ent?.connected ? "#35C759" : "#FFB300";
+    const n = Math.min(total, 24), cur = Math.min(s.pvIdx, n - 1);
+    const dots = total > 1 ? Array.from({ length: n }, (_, i) => `<i class="pd${i === cur ? " on" : ""}" data-pvp="${i}"></i>`).join("") : "";
     const tabs = floors.map((fl, i) => `<div class="pt${i === s.floor ? " on" : ""}" data-pvf="${i}">${esc(fl.name)}</div>`).join("")
       + `<div class="pt add" data-act="addFloor" title="Thêm tầng">+</div>`;
     const chips = f ? `<div class="rooms"><span>Phòng:</span>${f.rooms.map((r, ri) =>
       `<div class="rc${loc && loc.ri === ri ? (loc.di < 0 ? " on" : " has") : ""}" data-rc="${ri}">${esc(r.name)}<small>${r.devices.length}</small></div>`).join("")}
       <div class="rc add" data-act="addRoom">+ Phòng</div></div>` : "";
-    const dims = p4 ? [P4.W, P4.H] : [SCR.W, SCR.H];
-    const screen = p4
-      ? `<div class="scr p4" id="scr">${p4SideHtml(floors, s.floor, floors.map((fl) => fl.rooms.reduce((n, r) => n + r.devices.filter((d) => p4Active(this._sim(d))).length, 0)), link)}
-          <div class="tvw p4c"><div class="tv p4" id="tv"><div class="pg" id="pg" style="width:${P4.W - P4.SIDE}px;height:${col.total}px">${body}<div class="ins" id="ins" hidden></div></div></div>${empty}</div></div>`
-      : `<div class="scr" id="scr">
+    const nobtn = (dis) => (dis ? "disabled" : "");
+    return `
+      <div class="pvh"><b>Màn hình mô phỏng</b><span class="chip">ES3C40P · 4.0″ · 480×320</span>
+        ${s.dirty ? `<span class="chip warn" title="Màn hình thật chỉ đổi sau khi bấm Lưu">Chưa lưu</span>` : `<span class="chip ok">Đã đồng bộ</span>`}</div>
+      <div class="pvbody" id="pvbody"><div class="bezel"><div class="scrbox"><div class="scr" id="scr">
         <div class="sbar"><div class="ptabs" id="ptabs">${tabs}</div>
           <span class="mic"><ha-icon icon="mdi:microphone"></ha-icon></span><span class="clk">${hhmm()}</span>
           <span class="wifi" style="color:${link}"><ha-icon icon="mdi:wifi"></ha-icon></span></div>
-        <div class="tvw"><div class="tv" id="tv"><div class="pg" id="pg" style="height:${col.total}px">${Array.from({ length: col.pages }, (_, i) => `<b class="snap" style="top:${i * PM.H}px"></b>`).join("")}${body}<div class="ins" id="ins" hidden></div></div></div>
-          ${empty}<div class="dots" id="dots"></div></div>
-      </div>`;
-    return `
-      <div class="pvh"><b>Màn hình mô phỏng</b><span class="chip">${p4 ? "ESP32-P4 · 1024×600" : "ES3C40P · 4.0″ · 480×320"}</span>
-        ${s.dirty ? `<span class="chip warn" title="Màn hình thật chỉ đổi sau khi bấm Lưu">Chưa lưu</span>` : `<span class="chip ok">Đã đồng bộ</span>`}</div>
-      <div class="pvbody" id="pvbody" style="--sw:${dims[0]};--sh:${dims[1]}"><div class="bezel${p4 ? " p4b" : ""}"><div class="scrbox">${screen}</div></div></div>
-      <div class="pvnav"><button class="ib" id="pvPrev" title="Tầng trước" ${s.floor <= 0 ? "disabled" : ""}>${ic("chevron-left")}</button>
-        <span>${floors.length ? `${esc(floors[s.floor]?.name || "")} · ${s.floor + 1}/${floors.length}` : "—"}</span>
-        <button class="ib" id="pvNext" title="Tầng sau" ${s.floor >= floors.length - 1 ? "disabled" : ""}>${ic("chevron-right")}</button></div>
+        <div class="tv"><div class="pg ${dir > 0 ? "nx" : dir < 0 ? "pv" : ""}" id="pg">${body}${empty}<div class="ins" id="ins" hidden></div></div></div>
+        <div class="foot">${dots}</div>
+      </div></div></div></div>
+      <div class="pvnav"><button class="ib" id="pvPrev" title="Trang trước" ${nobtn(s.pvIdx <= 0)}>${ic("chevron-left")}</button>
+        <span>${floors.length ? `Trang ${s.pvIdx + 1}/${total}` : "—"}</span>
+        <button class="ib" id="pvNext" title="Trang sau" ${nobtn(s.pvIdx >= total - 1)}>${ic("chevron-right")}</button></div>
       ${chips}
-      <div class="pvhint">${p4
-        ? "Chọn tầng ở thanh bên trái · cuộn dọc để xem hết các phòng · bấm tên phòng hoặc thẻ để sửa · kéo thẻ để đổi vị trí (kéo sát mép trên / dưới để cuộn) · nhấp đúp thẻ để đổi icon"
-        : "Mỗi phòng một trang, cuộn dọc (cuộn chuột / vuốt) để xem trang kế · vuốt ngang để đổi tầng · bấm tab tầng, tên phòng hoặc thẻ để sửa · kéo thẻ để đổi vị trí (kéo sát mép trên / dưới để sang trang) · nhấp đúp thẻ để đổi icon"}</div>`;
+      <div class="pvhint">Bấm tab tầng, tên phòng hoặc thẻ để sửa · kéo thẻ để đổi vị trí (kéo sát mép trái / phải để sang trang) · nhấp đúp thẻ để đổi icon</div>`;
   }
 
   /* Phóng / thu khung 480x320 cho vừa bề ngang cột màn hình và chiều cao cửa sổ */
   _fitPv() {
     const body = this.shadowRoot.querySelector("#pvbody");
     if (!body) return;
-    const W = this._model() === "p4" ? P4.W : SCR.W, H = this._model() === "p4" ? P4.H : SCR.H;
-    const byW = ((body.clientWidth || 504) - 26) / W, byH = (window.innerHeight - 330) / H;
-    this._k = Math.max(0.25, Math.min(1.6, byW, Math.max(1, byH)));
+    const byW = ((body.clientWidth || 504) - 26) / SCR.W, byH = (window.innerHeight - 330) / SCR.H;
+    this._k = Math.max(0.45, Math.min(1.6, byW, Math.max(1, byH)));
     body.style.setProperty("--k", this._k.toFixed(3));
     const tabs = this.shadowRoot.querySelector("#ptabs"), on = tabs?.querySelector(".pt.on");
     if (on) tabs.scrollLeft = Math.max(0, on.offsetLeft - (tabs.clientWidth - on.offsetWidth) / 2);   // tab tầng đang chọn nằm giữa thanh
@@ -1032,38 +753,22 @@ class ScreenHubPanel extends HTMLElement {
     if (insp && pv && insp.getBoundingClientRect().left <= pv.getBoundingClientRect().left + 2) insp.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
 
-  _goFloor(d) {
-    const s = this.s, i = s.floor + d;
-    if (i < 0 || i >= s.layout.floors.length) return;
-    s.floor = i; s.sel = s.selRoom = null; this._render();
-  }
-
-  /* Dải chấm báo trang ở mép phải (ui.cpp update_dots): chấm dài = trang đang xem */
-  _dots() {
-    const tv = this.shadowRoot.querySelector("#tv"), dt = this.shadowRoot.querySelector("#dots"), n = this._pv?.col.pages || 1;
-    if (!tv || !dt) return;
-    if (n <= 1) { dt.innerHTML = ""; return; }
-    const idx = Math.max(0, Math.min(n - 1, Math.floor((tv.scrollTop + PM.H / 2) / PM.H)));
-    if (dt.dataset.k === n + ":" + idx) return;
-    dt.dataset.k = n + ":" + idx;
-    dt.innerHTML = Array.from({ length: n }, (_, i) => `<i class="${i === idx ? "on" : ""}"></i>`).join("");
+  _goPage(i, dir) {
+    const s = this.s, n = this._pv.pages.length;
+    i = Math.max(0, Math.min(n - 1, i));
+    if (i === s.pvIdx) return;
+    s.pvDir = dir || Math.sign(i - s.pvIdx); s.pvIdx = i;
+    this._renderPreview();
   }
 
   _bindPreview() {
-    const root = this.shadowRoot, q = (x) => root.querySelector(x), s = this.s, scr = q("#scr"), tv = q("#tv");
+    const root = this.shadowRoot, q = (x) => root.querySelector(x), s = this.s, scr = q("#scr");
     if (!scr) return;
-    tv.scrollTop = s.pvScroll || 0;
-    if (this._jump) {                                          // cuộn tới mục đang chọn nếu nằm ngoài vùng nhìn
-      const el = q(".dv.sel,.h.sel");
-      if (el && this._model() === "p4") { if (el.offsetTop < tv.scrollTop + 8 || el.offsetTop + el.offsetHeight > tv.scrollTop + tv.clientHeight) tv.scrollTop = Math.max(0, el.offsetTop - 16); }
-      else if (el) tv.scrollTop = Math.floor(el.offsetTop / PM.H) * PM.H;      // mỗi trang cao đúng PM.H, tiêu đề phòng nằm đầu trang
-      s.pvScroll = tv.scrollTop; this._jump = false;
-    }
-    tv.addEventListener("scroll", () => { s.pvScroll = tv.scrollTop; this._dots(); });
-    q("#pvPrev")?.addEventListener("click", () => this._goFloor(-1));
-    q("#pvNext")?.addEventListener("click", () => this._goFloor(1));
+    q("#pvPrev")?.addEventListener("click", () => this._goPage(s.pvIdx - 1));
+    q("#pvNext")?.addEventListener("click", () => this._goPage(s.pvIdx + 1));
+    root.querySelectorAll("[data-pvp]").forEach((d) => d.addEventListener("click", () => this._goPage(+d.dataset.pvp)));
     root.querySelectorAll("[data-pvf]").forEach((b) => b.addEventListener("click", () => {
-      s.floor = +b.dataset.pvf; s.sel = s.selRoom = null; this._render(); }));
+      s.floor = +b.dataset.pvf; s.pvIdx = 0; s.sel = s.selRoom = null; this._render(); }));
     root.querySelectorAll("[data-rc]").forEach((c) => c.addEventListener("click", () => {
       const r = this._floor?.rooms[+c.dataset.rc]; if (r) { this._select(null, r, true); this._revealInsp(); } }));
     scr.addEventListener("dblclick", (e) => {
@@ -1071,7 +776,7 @@ class ScreenHubPanel extends HTMLElement {
       if (d) { s.picker = d; this._render(); }
     });
     scr.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 || e.target.closest(".sbar,.p4side,.emp")) return;
+      if (e.button !== 0 || e.target.closest(".sbar,.foot,.emp")) return;
       const el = e.target.closest(".dv"), hd = e.target.closest(".h"), x0 = e.clientX, y0 = e.clientY;
       let drag = null;
       this._pd = true;
@@ -1085,7 +790,7 @@ class ScreenHubPanel extends HTMLElement {
         const dx = ev.clientX - x0, dy = ev.clientY - y0, ok = ev.type === "pointerup";
         if (drag) return this._dragEnd(drag, ok);
         if (!ok) return;
-        if (Math.abs(dx) > 40 && Math.abs(dx) > 2 * Math.abs(dy)) return this._goFloor(dx < 0 ? 1 : -1);   // vuốt ngang đổi tầng
+        if (Math.abs(dx) > 40 && Math.abs(dx) > 2 * Math.abs(dy)) return this._goPage(s.pvIdx + (dx < 0 ? 1 : -1));   // vuốt ngang đổi trang
         if (Math.hypot(dx, dy) >= 6) return;
         if (el) this._pick(+el.dataset.ri, +el.dataset.di, true);
         else if (hd) { const r = this._floor?.rooms[+hd.dataset.ri]; if (r) { this._select(null, r, false); this._revealInsp(); } }
@@ -1093,7 +798,6 @@ class ScreenHubPanel extends HTMLElement {
       };
       window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
     });
-    this._dots();
   }
 
   /* ---- kéo thả thẻ để đổi vị trí / chuyển phòng ---- */
@@ -1103,22 +807,22 @@ class ScreenHubPanel extends HTMLElement {
     g.style.left = "0"; g.style.top = "0"; g.style.width = el.offsetWidth + "px"; g.style.height = el.offsetHeight + "px";
     this.shadowRoot.appendChild(g);
     el.classList.add("dragging");
-    this.shadowRoot.querySelector("#tv")?.classList.add("free");
     this._drag = true;
-    return { g, ri: +el.dataset.ri, di: +el.dataset.di, ox: ev.clientX - r.left, oy: ev.clientY - r.top, tgt: null, vy: 0, st: 0, last: ev };
+    return { g, ri: +el.dataset.ri, di: +el.dataset.di, ox: ev.clientX - r.left, oy: ev.clientY - r.top, tgt: null, edge: 0, et: 0 };
   }
 
-  _dragMove(dr, ev, fromTimer) {
-    const root = this.shadowRoot, k = this._k || 1, ins = root.querySelector("#ins"), tv = root.querySelector("#tv");
-    dr.last = ev;
+  _dragMove(dr, ev) {
+    const root = this.shadowRoot, k = this._k || 1, ins = root.querySelector("#ins"), scr = root.querySelector("#scr");
     dr.g.style.transform = `translate(${ev.clientX - dr.ox}px,${ev.clientY - dr.oy}px) scale(${k})`;
-    /* kéo sát mép trên / dưới màn hình -> tự cuộn cột */
-    if (!fromTimer) {
-      const tr = tv.getBoundingClientRect(), vy = ev.clientY < tr.top + 26 * k ? -1 : ev.clientY > tr.bottom - 26 * k ? 1 : 0;
-      if (vy !== dr.vy) {
-        dr.vy = vy; clearInterval(dr.st); dr.st = 0;
-        if (vy) dr.st = setInterval(() => { tv.scrollTop += dr.vy * 10; this._dragMove(dr, dr.last, true); }, 30);
-      }
+    /* giữ sát mép trái / phải 0,7 giây -> sang trang bên cạnh */
+    const sr = scr.getBoundingClientRect(), edge = ev.clientX < sr.left + 28 * k ? -1 : ev.clientX > sr.right - 28 * k ? 1 : 0;
+    if (edge !== dr.edge) {
+      dr.edge = edge; clearTimeout(dr.et);
+      if (edge && this._pv && this.s.pvIdx + edge >= 0 && this.s.pvIdx + edge < this._pv.pages.length)
+        dr.et = setTimeout(() => {
+          this._drag = false; this._goPage(this.s.pvIdx + edge); this._drag = true; dr.edge = 0;
+          root.querySelector(`.dv[data-ri="${dr.ri}"][data-di="${dr.di}"]`)?.classList.add("dragging");
+        }, 700);
     }
     dr.tgt = null;
     const hit = root.elementFromPoint(ev.clientX, ev.clientY)?.closest?.(".dv,.h");
@@ -1126,10 +830,6 @@ class ScreenHubPanel extends HTMLElement {
     if (hit.classList.contains("h")) {                          // thả lên tiêu đề phòng = đưa lên đầu phòng đó
       dr.tgt = { ri: +hit.dataset.ri, idx: 0 };
       Object.assign(ins.style, { left: hit.offsetLeft + "px", top: hit.offsetTop + hit.offsetHeight - 3 + "px", width: "80px", height: "3px" });
-    } else if (hit.classList.contains("fp") && !hit.classList.contains("mini4")) {                  // thả lên card toàn màn hình: chèn trước / sau card theo nửa trên / dưới
-      const rect = hit.getBoundingClientRect(), after = ev.clientY > rect.top + rect.height / 2, di = +hit.dataset.di;
-      dr.tgt = { ri: +hit.dataset.ri, idx: di + (after ? 1 : 0) };
-      Object.assign(ins.style, { left: hit.offsetLeft + "px", top: hit.offsetTop + (after ? hit.offsetHeight + 1 : -4) + "px", width: hit.offsetWidth + "px", height: "3px" });
     } else {
       const rect = hit.getBoundingClientRect(), after = ev.clientX > rect.left + rect.width / 2, di = +hit.dataset.di;
       dr.tgt = { ri: +hit.dataset.ri, idx: di + (after ? 1 : 0) };
@@ -1139,10 +839,9 @@ class ScreenHubPanel extends HTMLElement {
   }
 
   _dragEnd(dr, commit) {
-    clearInterval(dr.st);
+    clearTimeout(dr.et);
     dr.g.remove();
     this.shadowRoot.querySelectorAll(".dragging").forEach((e) => e.classList.remove("dragging"));
-    this.shadowRoot.querySelector("#tv")?.classList.remove("free");
     this.shadowRoot.querySelector("#ins")?.setAttribute("hidden", "");
     this._drag = false;
     const t = dr.tgt, f = this._pv?.f;
@@ -1171,17 +870,15 @@ class ScreenHubPanel extends HTMLElement {
     if (dev) {
       const eid = dev.entity_id, dm = eid.split(".")[0], virtual = dm === "solar" || dm === "energy";
       let opts = "";
-      const p4 = this._model() === "p4", SZ = p4 ? [["compact", "Thẻ nhỏ"], ["full", "Thẻ mini (2×2)"]] : CARD_SIZES;   // P4: "Toàn màn hình" hiện thành thẻ mini 2x2 ngay trong lưới
-      if (p4 && (dm === "light" || dm === "fan" || dm === "media_player")) opts += fld("Kích thước thẻ", sel("miniSize", [[0, "Thẻ nhỏ"], [1, "Thẻ mini (2×2)"]], dev.mini ? 1 : 0));
       if (dm === "cover") opts += fld("Kiểu hiển thị", sel("coverStyle", COVER_STYLES, dev.cover_style || this._defaultCover(eid)))
-        + fld("Kích thước thẻ", sel("coverSize", SZ, dev.cover_size || "full"));
-      if (dm === "climate") opts += fld("Kích thước thẻ", sel("climateStyle", SZ, dev.climate_style || "full"));
-      if (dm === "weather") opts += fld("Kích thước thẻ", sel("weatherStyle", p4 ? SZ : WEATHER_STYLES, dev.weather_style || "compact"));
-      if (dm === "solar") opts += fld("Kích thước thẻ", sel("solarStyle", p4 ? SZ : SOLAR_STYLES, dev.solar_style || "compact"))
+        + fld("Kích thước thẻ", sel("coverSize", CARD_SIZES, dev.cover_size || "full"));
+      if (dm === "climate") opts += fld("Kích thước thẻ", sel("climateStyle", CARD_SIZES, dev.climate_style || "full"));
+      if (dm === "weather") opts += fld("Kích thước thẻ", sel("weatherStyle", WEATHER_STYLES, dev.weather_style || "compact"));
+      if (dm === "solar") opts += fld("Kích thước thẻ", sel("solarStyle", SOLAR_STYLES, dev.solar_style || "compact"))
         + fld("Cảm biến Inverter", `<button class="cfg" data-act="solarCfg">${ic("cog-outline")}<span>Chọn cảm biến (${Object.values(dev.sensors || {}).filter(Boolean).length}/${SOLAR_TOTAL})</span></button>`);
-      if (dm === "energy") opts += fld("Kích thước thẻ", sel("energyStyle", p4 ? SZ : ENERGY_STYLES, dev.energy_style || "compact"))
+      if (dm === "energy") opts += fld("Kích thước thẻ", sel("energyStyle", ENERGY_STYLES, dev.energy_style || "compact"))
         + fld("Cảm biến điện năng", `<button class="cfg" data-act="energyCfg">${ic("cog-outline")}<span>${dev.energy_sensor ? "✔ " + esc(this._stateName(dev.energy_sensor)) : "Chưa chọn"}</span></button>`);
-      if (SENSOR_DOMAINS.includes(dm)) opts += fld("Độ rộng thẻ", sel("width", p4 ? [[1, "Thẻ ×1 (1 cột)"], [1.5, "Thẻ ×1.5 (1 cột)"], [2, "Thẻ ×2 (2 cột)"]] : CARD_WIDTHS, dev.width || 1));
+      if (SENSOR_DOMAINS.includes(dm)) opts += fld("Độ rộng thẻ", sel("width", CARD_WIDTHS, dev.width || 1));
       return `${crumb}
         <div class="itag">Thiết bị</div>
         <div class="ih"><button class="iconbtn" data-act="pickIcon" title="Chọn icon">${this._iconCell(dev.icon || "mdi:help-circle-outline")}</button>
@@ -1224,7 +921,7 @@ class ScreenHubPanel extends HTMLElement {
       case "addFloor": L.floors.push({ id: uid(), name: `Tầng ${L.floors.length + 1}`, rooms: [] }); s.floor = L.floors.length - 1; s.sel = s.selRoom = null; return this._touch();
       case "addRoom": { if (!f) return;
         const r = { id: uid(), name: `Phòng ${f.rooms.length + 1}`, devices: [] }; f.rooms.push(r); s.selRoom = r; s.sel = null; s.pvJump = true; return this._touch(); }
-      case "addDev": { const r = room || f?.rooms[0]; if (!r) return; s.addTo = r; s.addQ = ""; s.addAll = false; return this._render(); }
+      case "addDev": { const r = room || f?.rooms[0]; if (!r) return; s.addTo = r; s.addQ = ""; return this._render(); }
       case "toFloor": return this._select(null, null, false);
       case "toRoom": return this._select(null, room, true);
       case "delFloor": if (f && confirm(`Xóa "${f.name}" và toàn bộ phòng/thiết bị trong tầng?`)) {
@@ -1269,7 +966,6 @@ class ScreenHubPanel extends HTMLElement {
     if (!commit || !dev) return;                              // các ô chọn chỉ xử lý khi đã chọn xong
     const v = t.value;
     if (k === "width") dev.width = parseFloat(v);
-    else if (k === "miniSize") dev.mini = v === "1";
     else if (k === "coverStyle") dev.cover_style = v;
     else if (k === "coverSize") dev.cover_size = v;
     else if (k === "climateStyle") dev.climate_style = v;
@@ -1287,14 +983,11 @@ class ScreenHubPanel extends HTMLElement {
   /* ================= HỘP THOẠI ================= */
   /* Thêm thiết bị vào phòng s.addTo: tìm theo tên / entity_id, thêm được nhiều thiết bị liên tiếp */
   _addListHtml() {
-    const s = this.s, used = new Set();     // thực thể đã dùng ở BẤT KỲ phòng / tầng nào (mặc định được ẩn khỏi danh sách)
-    if (!s.addAll) s.layout.floors.forEach((f) => f.rooms.forEach((r) => r.devices.forEach((d) => used.add(d.entity_id))));
-    else s.addTo.devices.forEach((d) => used.add(d.entity_id));
-    const toks = fold(s.addQ).split(/\s+/).filter(Boolean);
+    const s = this.s, used = new Set(s.addTo.devices.map((d) => d.entity_id)), toks = fold(s.addQ).split(/\s+/).filter(Boolean);
     const list = this._entityIndex().filter((o) => !used.has(o.eid) && toks.every((t) => o.key.includes(t)));
     return list.length
       ? list.slice(0, 60).map((o) => `<div class="opt" data-eid="${esc(o.eid)}"><span class="oname">${esc(o.name)}</span><span class="oeid">${esc(o.eid)}</span></div>`).join("")
-      : `<div class="none">${s.addAll ? "Không có thiết bị phù hợp" : "Không còn thiết bị nào chưa dùng phù hợp"}</div>`;
+      : `<div class="none">Không có thiết bị phù hợp</div>`;
   }
 
   _addHtml() {
@@ -1307,7 +1000,6 @@ class ScreenHubPanel extends HTMLElement {
           <button data-act="addSolar" title="Thẻ giám sát hệ thống năng lượng mặt trời (Inverter)">${ic("solar-power")}<span>Inverter (NLMT)</span></button>
           <button data-act="addEnergy" title="Biểu đồ điện năng tiêu thụ từng ngày trong tháng">${ic("meter-electric")}<span>Biểu đồ điện năng</span></button>
         </div>
-        <label class="onlyfree"><input type="checkbox" id="addAll" ${s.addAll ? "checked" : ""}> Hiện cả thiết bị đã dùng ở phòng / tầng khác</label>
         <div class="sugg" id="addList">${this._addListHtml()}</div>
       </div></div></div>`;
   }
@@ -1392,18 +1084,11 @@ class ScreenHubPanel extends HTMLElement {
     const all = (sel) => [...this.shadowRoot.querySelectorAll(sel)];
 
     q("#entry")?.addEventListener("change", async (e) => { await this._load(e.target.value); this._render(); });
-    q("#model")?.addEventListener("change", (e) => {
-      const v = e.target.value, s = this.s;
-      s.modelOv = v === "auto" ? "" : v; s.pvFloor = -1; s.sel = s.selRoom = null;
-      try { localStorage.setItem("screen_hub_model_" + s.entry, s.modelOv); } catch (err) { /* trình duyệt chặn lưu trữ: chỉ áp dụng trong phiên này */ }
-      this._render(); });
     q("#save")?.addEventListener("click", () => this._save());
-    q("#sync")?.addEventListener("click", () => this._sync());
 
     /* hộp thoại thêm thiết bị */
     const aq = q("#addQ"), al = q("#addList");
     if (aq) {
-      q("#addAll").addEventListener("change", (e) => { this.s.addAll = e.target.checked; al.innerHTML = this._addListHtml(); });
       aq.addEventListener("input", () => { this.s.addQ = aq.value; al.innerHTML = this._addListHtml(); });
       aq.addEventListener("keydown", (e) => { if (e.key === "Enter") { const o = al.querySelector(".opt"); if (o) this._addEid(o.dataset.eid); } });
       al.addEventListener("click", (e) => { const o = e.target.closest(".opt"); if (o) this._addEid(o.dataset.eid); });

@@ -25,7 +25,6 @@ class ScreenHubConfigFlow(ConfigFlow, domain=DOMAIN):
         self._port = DEVICE_HTTP_PORT
         self._device_id = ""
         self._name = "Màn hình HA"
-        self._ver = ""                       # phiên bản firmware ("p4-1.0.0" = màn hình P4)
         self._paired = True                  # màn hình đang giữ khóa ghép cặp (theo /info hoặc mDNS)
         self._repair_entry_id = ""           # != "": ghép cặp lại cho mục đã có (giữ nguyên tầng / phòng / thiết bị)
 
@@ -40,7 +39,6 @@ class ScreenHubConfigFlow(ConfigFlow, domain=DOMAIN):
         self._device_id = info.get("id", "")
         self._name = info.get("name", self._name)
         self._paired = bool(info.get("paired", True))
-        self._ver = str(info.get("ver", "") or "")
         return bool(self._device_id)
 
     def _existing_entry(self):
@@ -76,7 +74,6 @@ class ScreenHubConfigFlow(ConfigFlow, domain=DOMAIN):
         props = discovery_info.properties
         self._device_id = props.get("id", "")
         self._name = props.get("name", self._name)
-        self._ver = str(props.get("ver", "") or "")
         if not self._device_id:
             return self.async_abort(reason="cannot_connect")
         await self.async_set_unique_id(self._device_id)
@@ -94,8 +91,6 @@ class ScreenHubConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_pair(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors = {}
         if user_input:
-            if not self._ver:
-                await self._fetch_info()                      # mDNS không báo phiên bản: hỏi /info để biết đây là P4 hay S3
             key = secrets.token_urlsafe(24)
             ha_host = await network.async_get_source_ip(self.hass, target_ip=self._host)
             body = {"code": user_input["code"].strip(), "key": key,
@@ -108,13 +103,13 @@ class ScreenHubConfigFlow(ConfigFlow, domain=DOMAIN):
                         entry = self.hass.config_entries.async_get_entry(self._repair_entry_id)
                         if entry is not None:
                             self.hass.config_entries.async_update_entry(entry, data={
-                                **entry.data, CONF_HOST: self._host, CONF_PORT: self._port, CONF_KEY: key, "ver": self._ver})
+                                **entry.data, CONF_HOST: self._host, CONF_PORT: self._port, CONF_KEY: key})
                             await self.hass.config_entries.async_reload(entry.entry_id)
                             return self.async_abort(reason="repaired")
                     if r.status == 200:
                         return self.async_create_entry(title=self._name, data={
                             CONF_DEVICE_ID: self._device_id, CONF_HOST: self._host,
-                            CONF_PORT: self._port, CONF_KEY: key, "ver": self._ver})
+                            CONF_PORT: self._port, CONF_KEY: key})
                     errors["base"] = "invalid_code" if r.status in (401, 403) else "cannot_connect"
             except (aiohttp.ClientError, TimeoutError):
                 errors["base"] = "cannot_connect"
