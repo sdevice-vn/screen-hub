@@ -14,7 +14,6 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_get)
     websocket_api.async_register_command(hass, ws_set)
     websocket_api.async_register_command(hass, ws_icons)
-    websocket_api.async_register_command(hass, ws_sync)
 
 
 def _hub(hass, connection, msg):
@@ -29,7 +28,7 @@ def _hub(hass, connection, msg):
 @websocket_api.async_response
 async def ws_list(hass, connection, msg):
     connection.send_result(msg["id"], [
-        {"entry_id": eid, "title": h.entry.title, "connected": h.connected, "ver": h.entry.data.get("ver", "")}
+        {"entry_id": eid, "title": h.entry.title, "connected": h.connected}
         for eid, h in hass.data.get(DOMAIN, {}).items()])
 
 
@@ -63,29 +62,3 @@ async def ws_set(hass, connection, msg):
 @websocket_api.async_response
 async def ws_icons(hass, connection, msg):
     connection.send_result(msg["id"], await async_get_icons(hass))
-
-
-@websocket_api.websocket_command({
-    vol.Required("type"): "screen_hub/sync", vol.Required("entry_id"): str,
-    vol.Required("layout"): dict})
-@websocket_api.require_admin
-@websocket_api.async_response
-async def ws_sync(hass, connection, msg):
-    """Lưu bố cục của màn hình nguồn rồi chép sang mọi màn hình khác (chỉ chạy khi người dùng bấm "Đồng bộ")."""
-    if not (src := _hub(hass, connection, msg)):
-        return
-    try:
-        await src.async_set_layout(msg["layout"])
-    except vol.Invalid as err:
-        connection.send_error(msg["id"], "invalid_layout", str(err))
-        return
-    synced, failed = [], []
-    for eid, hub in hass.data.get(DOMAIN, {}).items():
-        if eid == msg["entry_id"]:
-            continue
-        try:
-            await hub.async_set_layout(src.layout)
-            synced.append(eid)
-        except Exception as err:  # noqa: BLE001 - một màn hình lỗi không chặn các màn còn lại
-            failed.append({"entry_id": eid, "error": str(err)})
-    connection.send_result(msg["id"], {"rev": src.rev, "synced": synced, "failed": failed})
