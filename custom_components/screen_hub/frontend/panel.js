@@ -290,8 +290,8 @@ function miniHtml(sm, w, h, H) {
 const hhmm = () => { const d = new Date(); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
 
 /* ================= MÀN HÌNH ESP32-P4 1024x600 (firmware Screen Hub HA / sh_ui.cpp + sh_mini.cpp) ================= */
-/* Màn hình 1024x600 chạy trong ESP-Brookesia: thanh trạng thái hệ thống (đồng hồ, wifi...) cao SB phía trên, ứng dụng Screen Hub chỉ có vùng H = 600 - SB (getVisualArea(), firmware dự phòng H = 560) */
-const P4 = { W: 1024, FULL_H: 600, SB: 40, H: 560, SIDE: 196, BOT: 84, PAD: 16, GAP: 12, COLS: 5, TILE_H: 124, HEADER_H: 40 };
+/* Màn hình 1024x600 chạy trong ESP-Brookesia: thanh trạng thái hệ thống (status_bar_data.h: cao 50px, nền #38393A, đồng hồ ở giữa, wifi + pin bên phải; thanh điều hướng ẩn) nên ứng dụng Screen Hub chỉ có vùng H = 600 - 50 = 550 (getVisualArea()) */
+const P4 = { W: 1024, FULL_H: 600, SB: 50, H: 550, SIDE: 196, BOT: 84, PAD: 16, GAP: 12, COLS: 5, TILE_H: 124, HEADER_H: 40 };
 P4.INNER = P4.W - P4.SIDE - 2 * P4.PAD;                              // 796
 P4.CW = Math.trunc((P4.INNER - (P4.COLS - 1) * P4.GAP) / P4.COLS);   // 149: bề rộng 1 cột
 P4.MINI_W = 2 * P4.CW + P4.GAP; P4.MINI_H = 2 * P4.TILE_H + P4.GAP;  // thẻ mini 2 cột x 2 hàng = 310x260
@@ -302,8 +302,8 @@ const modelOf = (title, ver) => (/p4/i.test(String(ver || "")) || /(^|[^a-z0-9])
 /* ---- Bố cục P4 (sh_ui.cpp mới): mỗi tầng có thanh tab [Tất cả | từng phòng] ---- */
 P4.TAB_TOP = 10; P4.TAB_H = 44; P4.DOTS_H = 30;
 P4.BODY_Y = P4.TAB_TOP + P4.TAB_H + 10;                 // 64: vùng nội dung bắt đầu dưới thanh tab
-P4.BODY_H = P4.H - P4.BODY_Y;                            // 496
-P4.PAGES_H = P4.BODY_H - P4.DOTS_H;                      // 466: khung trang phòng (chừa dải chấm 30px)
+P4.BODY_H = P4.H - P4.BODY_Y;                            // 486
+P4.PAGES_H = P4.BODY_H - P4.DOTS_H;                      // 456: khung trang phòng (chừa dải chấm 30px)
 P4.R = Math.max(2, Math.min(5, Math.trunc((P4.PAGES_H + P4.GAP) / (112 + P4.GAP))));   // số hàng của trang phòng (mỗi hàng >= 112px)
 P4.RH = Math.trunc((P4.PAGES_H - (P4.R - 1) * P4.GAP) / P4.R);                          // chiều cao 1 hàng trong trang phòng (117)
 
@@ -844,13 +844,13 @@ class ScreenHubPanel extends HTMLElement {
       .eb i{flex:1;border-radius:2px 2px 0 0;background:#14B8A6;opacity:.4}
       /* ===== Màn hình P4 1024x600 ===== */
       .scr.p4{background:#0B1015}
-      .p4ui{position:absolute;left:0;top:40px;width:1024px;height:560px;overflow:hidden}
-      .p4sb{position:absolute;left:0;top:0;width:1024px;height:40px;background:#1A2027;color:#E8EEF4;font-size:20px;line-height:40px}
-      .p4sb .c{position:absolute;left:16px;top:0}
-      .p4sb .r{position:absolute;right:14px;top:4px;display:flex;gap:12px;align-items:center}
+      .p4ui{position:absolute;left:0;top:50px;width:1024px;height:550px;overflow:hidden}
+      .p4sb{position:absolute;left:0;top:0;width:1024px;height:50px;background:#38393A;color:#fff;font-size:22px;line-height:50px}
+      .p4sb .c{position:absolute;left:0;top:0;width:1024px;text-align:center}
+      .p4sb .r{position:absolute;right:40px;top:0;height:50px;display:flex;gap:8px;align-items:center}
       .p4sb .r ha-icon{--mdc-icon-size:28px}
-      .p4side{position:absolute;left:0;top:0;width:196px;height:560px;background:#0E141A;box-shadow:inset -1px 0 0 #1D2630}
-      .p4fl{position:absolute;left:0;top:0;width:195px;height:476px;padding:10px;display:flex;flex-direction:column;gap:10px;overflow-y:auto;scrollbar-width:none}
+      .p4side{position:absolute;left:0;top:0;width:196px;height:550px;background:#0E141A;box-shadow:inset -1px 0 0 #1D2630}
+      .p4fl{position:absolute;left:0;top:0;width:195px;height:466px;padding:10px;display:flex;flex-direction:column;gap:10px;overflow-y:auto;scrollbar-width:none}
       .p4fl::-webkit-scrollbar{display:none}
       .p4f{position:relative;flex:0 0 72px;width:175px;height:72px;border-radius:18px;background:#161D26;box-shadow:inset 0 0 0 1px #2A3541;cursor:pointer}
       .p4f:hover{filter:brightness(1.15)}
@@ -873,12 +873,12 @@ class ScreenHubPanel extends HTMLElement {
       .p4t i{font-style:normal;height:22px;padding:0 9px;border-radius:11px;background:#2A343F;color:#93A1AE;font-size:16px;display:flex;align-items:center}
       .p4t.on{background:#4C8DFF;box-shadow:inset 0 0 0 1px #7FAEFF;color:#fff}
       .p4t.on i{background:rgba(255,255,255,.3);color:#fff}
-      .tvw.p4c{left:196px;top:64px;width:828px;height:496px}
-      .tvw.p4c.p4r{left:212px;width:796px;height:466px}
+      .tvw.p4c{left:196px;top:64px;width:828px;height:486px}
+      .tvw.p4c.p4r{left:212px;width:796px;height:456px}
       .tv.p4{scroll-snap-type:none}
       .tv.p4.hx{overflow-x:scroll;overflow-y:hidden;touch-action:pan-x;scroll-snap-type:x mandatory}
       .tv.p4.hx.free{scroll-snap-type:none}
-      .p4dots{position:absolute;left:196px;top:530px;width:828px;height:30px;display:flex;align-items:center;justify-content:center;gap:8px}
+      .p4dots{position:absolute;left:196px;top:520px;width:828px;height:30px;display:flex;align-items:center;justify-content:center;gap:8px}
       .p4dots i{width:8px;height:8px;border-radius:4px;background:#3A4450}
       .p4dots i.on{width:28px;background:#4C8DFF}
       .bezel.p4b{border-radius:26px}
@@ -1082,7 +1082,7 @@ class ScreenHubPanel extends HTMLElement {
     const p4tabs = p4 && f ? [["Tất cả", nDev], ...roomIdx.map((ri) => [f.rooms[ri].name, f.rooms[ri].devices.length])].map(([lb, n], i) =>
       `<div class="p4t${i === tab ? " on" : ""}" data-p4t="${i}"><span>${esc(lb)}</span><i>${n}</i></div>`).join("") : "";
     const screen = p4
-      ? `<div class="scr p4" id="scr"><div class="p4sb"><span class="c clk">${hhmm()}</span><span class="r"><ha-icon icon="mdi:wifi" style="color:${link}"></ha-icon><ha-icon icon="mdi:battery-high"></ha-icon></span></div><div class="p4ui">${p4SideHtml(floors, s.floor, floors.map((fl) => fl.rooms.reduce((n, r) => n + r.devices.filter((d) => p4Active(this._sim(d))).length, 0)), link)}
+      ? `<div class="scr p4" id="scr"><div class="p4sb"><span class="c clk">${hhmm()}</span><span class="r"><ha-icon icon="mdi:wifi"></ha-icon><ha-icon icon="mdi:battery-high"></ha-icon><span>100%</span></span></div><div class="p4ui">${p4SideHtml(floors, s.floor, floors.map((fl) => fl.rooms.reduce((n, r) => n + r.devices.filter((d) => p4Active(this._sim(d))).length, 0)), link)}
           <div class="p4tabs" id="p4tabs">${p4tabs}</div>
           <div class="tvw p4c${p4room ? " p4r" : ""}"><div class="tv p4${p4room ? " hx" : ""}" id="tv"><div class="pg" id="pg" style="width:${p4room ? col.hpages * P4.INNER : P4.W - P4.SIDE}px;height:${col.total}px">${body}<div class="ins" id="ins" hidden></div></div></div>${empty}</div>
           ${p4room && col.hpages > 1 ? `<div class="p4dots" id="p4dots" data-n="${col.hpages}"></div>` : ""}</div></div>`
@@ -1205,6 +1205,19 @@ class ScreenHubPanel extends HTMLElement {
       s.pvScroll = tv.scrollTop; this._jump = false;
     }
     tv.addEventListener("scroll", () => { if (hx) { s.pvX = tv.scrollLeft; this._p4dots(); } else { s.pvScroll = tv.scrollTop; this._dots(); } });
+    if (hx) {                                                  // tab phòng chia trang ngang: lăn chuột (dọc) = sang trang kế / trước
+      let lock = 0;
+      tv.addEventListener("wheel", (e) => {
+        const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        if (!d) return;
+        e.preventDefault();
+        const now = Date.now(); if (now < lock) return;
+        const n = this._pv?.col.hpages || 1, cur = Math.round(tv.scrollLeft / P4.INNER), to = Math.max(0, Math.min(n - 1, cur + (d > 0 ? 1 : -1)));
+        if (to === cur) return;
+        lock = now + 350;
+        tv.scrollTo({ left: to * P4.INNER, behavior: "smooth" });
+      }, { passive: false });
+    }
     root.querySelectorAll("[data-p4t]").forEach((b) => b.addEventListener("click", () => {
       const f = this._floor; if (!f) return;
       s.p4tab[f.id] = +b.dataset.p4t; s.pvScroll = 0; s.pvX = 0; this._renderPreview(); }));
