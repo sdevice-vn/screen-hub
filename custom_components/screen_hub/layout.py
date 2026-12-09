@@ -88,7 +88,8 @@ DEVICE_SCHEMA = vol.Schema({
     vol.Optional("energy_sensor", default=""): _energy_sensor,                  # chỉ dùng cho energy.*: cảm biến điện năng cộng dồn
     vol.Optional("sensors", default=dict): _solar_sensors,                      # chỉ dùng cho solar.*: role -> cảm biến
     vol.Optional("width", default=1): vol.In(CARD_WIDTHS),                  # độ rộng thẻ (chỉ dùng cho sensor)
-    vol.Optional("mini", default=False): bool,                              # light / fan / media_player: thẻ mini 2x2 (chỉ màn hình P4 hiểu)
+    vol.Optional("mini", default=False): bool,
+    vol.Optional("gp"): vol.All([vol.All(int, vol.Range(min=0, max=63))], vol.Length(min=3, max=3)),   # P4: vị trí thẻ tự chọn [trang, hàng, cột] trên lưới 6x4                              # light / fan / media_player: thẻ mini 2x2 (chỉ màn hình P4 hiểu)
 })
 ROOM_SCHEMA = vol.Schema({
     vol.Required("id"): str,
@@ -213,6 +214,8 @@ def build_device_layout(layout: dict[str, Any], icons: list[dict[str, Any]],
                     dev["ws"] = "compact"
                 if d.get("mini") and (eid.startswith("light.") or dev["t"] in ("fan", "media")):
                     dev["ws"] = "mini"                          # màn hình S3 bỏ qua; P4 vẽ thẻ mini điều khiển trực tiếp
+                if d.get("gp"):
+                    dev["gp"] = list(d["gp"])                   # màn hình S3 bỏ qua; P4 đặt thẻ đúng ô [trang, hàng, cột]
                 devs.append(dev)
             rooms.append({"n": r["name"], "d": devs})
         out_floors.append({"n": f["name"], "r": rooms})
