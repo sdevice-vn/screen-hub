@@ -45,7 +45,7 @@ const DEFAULT_ICON = {
   light: "mdi:lightbulb", switch: "mdi:toggle-switch", fan: "mdi:fan", cover: "mdi:blinds", lock: "mdi:lock", scene: "mdi:play",
   script: "mdi:play", button: "mdi:gesture-tap-button", sensor: "mdi:thermometer", binary_sensor: "mdi:eye", climate: "mdi:thermostat",
   media_player: "mdi:speaker", input_boolean: "mdi:toggle-switch", automation: "mdi:cog", weather: "mdi:weather-cloudy",
-  solar: "mdi:solar-power", energy: "mdi:meter-electric" };
+  solar: "mdi:solar-power", energy: "mdi:meter-electric", clock: "mdi:clock-outline" };
 const TOGGLE_DOMAINS = ["switch", "light", "fan", "input_boolean", "automation", "lock"];
 const ACTION_DOMAINS = ["scene", "script", "button"];
 const TOGGLE_TXT = { on: "Bật", off: "Tắt", open: "Mở", closed: "Đóng", opening: "Đang mở", closing: "Đang đóng", locked: "Khóa", unlocked: "Mở khóa" };
@@ -66,7 +66,7 @@ const textW = (t, px) => { _cv.font = `${px}px Roboto, "Segoe UI", system-ui, sa
 
 function tileType(eid) {
   const dm = eid.split(".")[0];
-  const m = { cover: "cover", climate: "climate", fan: "fan", media_player: "media", weather: "weather", solar: "solar", energy: "energy" };
+  const m = { cover: "cover", climate: "climate", fan: "fan", media_player: "media", weather: "weather", solar: "solar", energy: "energy", clock: "clock" };
   if (m[dm]) return m[dm];
   if (TOGGLE_DOMAINS.includes(dm)) return "toggle";
   if (ACTION_DOMAINS.includes(dm)) return "action";
@@ -75,7 +75,8 @@ function tileType(eid) {
 
 /* Thiết bị -> mô tả để vẽ: loại thẻ, có chiếm cả trang không (wfull), độ rộng tính bằng nửa cột (span) */
 function simDev(d, p4) {
-  const type = tileType(d.entity_id);
+  let type = tileType(d.entity_id);
+  if (type === "clock" && !p4) type = "sensor";                  // thẻ Đồng hồ chỉ có ở màn hình P4
   let full = false;
   if (type === "weather") full = d.weather_style === "full";
   else if (type === "solar") full = d.solar_style === "full";
@@ -306,7 +307,8 @@ P4.RH = Math.trunc((P4.PAGES_H - (P4.ROWS - 1) * P4.GAP) / P4.ROWS);       // 11
 const modelOf = (title, ver) => (/p4/i.test(String(ver || "")) || /(^|[^a-z0-9])p4([^a-z0-9]|$)/i.test(String(title || ""))) ? "p4" : "s3";
 
 /* Kích thước thẻ trên lưới [cột, hàng]: Thẻ 2x2 (mini / toàn màn hình), Thẻ 2x1 (cảm biến rộng), còn lại Thẻ 1x1. Cảm biến cũ ×1.5 coi như 1x1 (span/2 làm tròn xuống) */
-const p4Dim = (sm) => sm.full ? [2, 2] : [Math.max(1, Math.min(P4.COLS, Math.trunc(sm.span / 2))), 1];
+const ckSize = (d) => { const z = Array.isArray(d.cz) ? d.cz : [3, 2]; return [Math.max(1, Math.min(6, Math.trunc(+z[0]) || 3)), Math.max(1, Math.min(4, Math.trunc(+z[1]) || 2))]; };
+const p4Dim = (sm) => sm.type === "clock" ? ckSize(sm.d) : sm.full ? [2, 2] : [Math.max(1, Math.min(P4.COLS, Math.trunc(sm.span / 2))), 1];
 
 /* pack_devices(): (1) thẻ có vị trí tự chọn gp=[trang,hàng,cột] vào đúng ô nếu còn trống và nằm trong lưới 6x4,
    (2) các thẻ còn lại (chưa đặt / ô bị trùng) tự xếp vào ô trống đầu tiên theo thứ tự, hết chỗ thì sang trang mới, (3) bỏ các trang trống.
@@ -344,13 +346,86 @@ function p4Pack(devs, rowsLimit) {
   const out = pages.filter((pg) => pg.length);
   return out.length ? out : [[]];
 }
+/* ---------- Thẻ ĐỒNG HỒ (P4): giờ + ngày + lịch tháng / dải tuần, bố cục tự đổi theo số cột x hàng; port 1-1 sang sh_clock.cpp ---------- */
+const CK_WD = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"], CK_WDL = ["Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy", "Chủ nhật"];
+const ckClamp = (v, a, b) => Math.max(a, Math.min(b, v)), ck2 = (n) => String(n).padStart(2, "0");
+const ckIsoWeek = (d) => { const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())), n = t.getUTCDay() || 7; t.setUTCDate(t.getUTCDate() + 4 - n); const y = new Date(Date.UTC(t.getUTCFullYear(), 0, 1)); return Math.ceil(((t - y) / 864e5 + 1) / 7); };
+const ckMonthRows = (d) => { const f = (new Date(d.getFullYear(), d.getMonth(), 1).getDay() + 6) % 7; return Math.ceil((f + new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()) / 7); };
+function ckMonth(d, cw, ch, tfs) {
+  const y = d.getFullYear(), m = d.getMonth(), f = (new Date(y, m, 1).getDay() + 6) % 7, dim = new Date(y, m + 1, 0).getDate(), pd = new Date(y, m, 0).getDate(), rows = Math.ceil((f + dim) / 7);
+  const fs = ckClamp(Math.min(ch * .5, cw * .5), 12, 26), sz = Math.min(cw, ch) * .9;
+  let g = `<div class="kmg" style="grid-template-columns:repeat(7,${cw}px);grid-auto-rows:${ch}px;font-size:${fs}px">`;
+  CK_WD.forEach((w, i) => g += `<i class="kh${i == 6 ? " ksu" : ""}" style="font-size:${fs * .8}px">${w}</i>`);
+  for (let i = 0; i < rows * 7; i++) {
+    const n = i - f + 1; let c = "", t = n, td = false;
+    if (n < 1) { t = pd + n; c = "ko"; } else if (n > dim) { t = n - dim; c = "ko"; } else if (n == d.getDate()) td = true;
+    if (i % 7 == 6) c += " ksu";
+    g += `<i class="${c}"><b${td ? ' class="ktd"' : ""} style="width:${sz}px;height:${sz}px">${t}</b></i>`;
+  }
+  return (tfs ? `<div class="kmt" style="font-size:${tfs}px">Tháng ${m + 1}, ${y}</div>` : "") + g + "</div>";
+}
+function ckWeek(d, cw, h, fs) {
+  const wd = (d.getDay() + 6) % 7; let s = `<div class="kwk" style="height:${h}px">`;
+  for (let i = 0; i < 7; i++) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate() - wd + i);
+    s += `<div class="${i == wd ? "kt " : ""}${i == 6 ? "ksu" : ""}" style="width:${cw}px;font-size:${fs}px"><small style="font-size:${fs * .72}px">${CK_WD[i]}</small>${x.getDate()}</div>`; }
+  return s + "</div>";
+}
+function ckBuild(w, h, d, blink) {
+  const pad = ckClamp(Math.round(Math.min(w, h) * .085), 10, 24), iw = w - 2 * pad, ih = h - 2 * pad;
+  const wd = (d.getDay() + 6) % 7, day = d.getDate(), mon = d.getMonth() + 1, yr = d.getFullYear();
+  const T = (f) => `<div class="ktm" style="font-size:${f}px">${ck2(d.getHours())}<span style="opacity:${blink ? 1 : .25}">:</span>${ck2(d.getMinutes())}</div>`;
+  const DB = (a, b, al) => `<div style="text-align:${al}"><div style="font-size:${a}px;font-weight:500">${CK_WDL[wd]}</div><div class="kdim" style="font-size:${b}px">${ck2(day)} tháng ${mon}, ${yr}</div></div>`;
+  let html;
+  if (h < 150) {
+    if (w < 250) { const f = Math.min(iw / 2.85, ih * .58);
+      html = `<div class="kin kcol kc" style="gap:${f * .1}px">${T(f)}<div class="kdim" style="font-size:${ckClamp(f * .3, 14, 20)}px">${CK_WD[wd]}, ${ck2(day)}/${ck2(mon)}</div></div>`;
+    } else if (w < 420) { const f = Math.min(ih * .6, iw * .5 / 2.85);
+      html = `<div class="kin" style="align-items:center;justify-content:space-between">${T(f)}<div style="text-align:right"><div style="font-size:${ckClamp(ih * .22, 15, 26)}px;font-weight:500">${CK_WDL[wd]}</div><div class="kdim" style="font-size:${ckClamp(ih * .17, 14, 20)}px">${ck2(day)}/${ck2(mon)}/${yr}</div></div></div>`;
+    } else { const f = Math.min(ih * .5, iw * .34 / 2.85), sw = iw - f * 2.85 - 20, cw = Math.min(88, sw / 7), sh = ih * .86;
+      html = `<div class="kin" style="align-items:center;justify-content:space-between"><div>${T(f)}<div class="kdim" style="font-size:${ckClamp(f * .32, 14, 20)}px;margin-top:${f * .12}px">${CK_WDL[wd]}, ${ck2(day)}/${ck2(mon)}</div></div>${ckWeek(d, cw, sh, ckClamp(Math.min(cw * .4, sh * .28), 13, 26))}</div>`;
+    }
+  } else if (w < 200) {
+    const f = Math.min(iw / 2.85, ih * .2, 60), dfs = ckClamp(f * .3, 14, 18), rem = ih - f - dfs * 1.4 - 14; let low;
+    if (rem >= 7 * 30) { const rh = Math.min(40, rem / 7); low = '<div style="display:flex;flex-direction:column;gap:2px">';
+      for (let i = 0; i < 7; i++) { const x = new Date(yr, d.getMonth(), day - wd + i); low += `<div class="kvr${i == wd ? " kt" : ""}${i == 6 ? " ksu" : ""}" style="height:${rh - 2}px;font-size:${ckClamp(rh * .45, 13, 20)}px"><span class="kdim">${CK_WD[i]}</span><b>${x.getDate()}</b></div>`; }
+      low += "</div>";
+    } else low = `<div class="kcol kc" style="flex:1"><div class="kdim" style="font-size:${ckClamp(iw * .12, 14, 18)}px">Tháng ${mon}</div><div class="ktm" style="font-size:${Math.min(iw * .62, rem * .62)}px;color:#6aa0ff">${ck2(day)}</div></div>`;
+    html = `<div class="kin kcol" style="gap:8px"><div>${T(f)}<div class="kdim" style="font-size:${dfs}px;margin-top:4px">${CK_WDL[wd]}</div></div>${low}</div>`;
+  } else {
+    const side = iw / ih >= 1.5 && w >= 440;
+    if (!side) {
+      const f = Math.min(iw / 2.85, ih * .22, 96), beside = iw >= f * 2.85 + 120, dfs = ckClamp(f * .28, 14, 22), topH = beside ? f * 1.05 : f * 1.05 + dfs * 1.6, R_ = ckMonthRows(d);
+      let tfs = ckClamp(ih * .045, 14, 20), avail = ih - topH - 12 - tfs * 1.5 - 4, ch = avail / (R_ + 1);
+      if (ch < 24) { tfs = 0; avail = ih - topH - 12; ch = avail / (R_ + 1); }
+      ch = ckClamp(ch, 18, 58);
+      const top = beside ? `<div style="display:flex;justify-content:space-between;align-items:center">${T(f)}${DB(ckClamp(f * .3, 15, 24), ckClamp(f * .22, 13, 17), "right")}</div>`
+        : `<div>${T(f)}<div class="kdim" style="font-size:${dfs}px;margin-top:6px">${CK_WDL[wd]}, ${ck2(day)} tháng ${mon}</div></div>`;
+      html = `<div class="kin kcol" style="justify-content:space-between">${top}<div style="margin-top:auto;padding-top:12px">${ckMonth(d, iw / 7, ch, tfs)}</div></div>`;
+    } else {
+      const mW = ckClamp(iw * .56, 7 * 34, 7 * 64), lW = iw - mW - 24, f = Math.min(lW / 2.85, ih * .36, 120), wfs = ckClamp(f * .3, 15, 26), dfs = ckClamp(f * .2, 13, 18);
+      const dateH = wfs * 1.3 + dfs * 1.4, R_ = ckMonthRows(d), tfs = ckClamp(ih * .05, 15, 22), ch = ckClamp((ih - tfs * 1.6) / (R_ + 1), 20, 62);
+      let rem = ih - f - dateH - 24, left = `${T(f)}${DB(wfs, dfs, "left")}`;
+      if (rem >= 56 && lW >= 260) { const sh = Math.min(72, rem); left += ckWeek(d, Math.min(84, (lW - 24) / 7), sh, ckClamp(sh * .32, 13, 24)); rem -= sh + 10; }
+      if (rem >= 40) { const doy = Math.floor((d - new Date(yr, 0, 0)) / 864e5), dy = (yr % 4 == 0 && yr % 100 != 0) || yr % 400 == 0 ? 366 : 365;
+        left += `<div><div class="kdim" style="font-size:14px;margin-bottom:6px">Tuần ${ckIsoWeek(d)} · ngày ${doy}/${dy}</div><div class="kpb"><i style="width:${doy / dy * 100}%"></i></div></div>`; }
+      html = `<div class="kin" style="gap:24px;align-items:center"><div class="kcol" style="width:${lW}px;gap:10px;justify-content:center">${left}</div><div style="width:${mW}px">${ckMonth(d, mW / 7, ch, tfs)}</div></div>`;
+    }
+  }
+  return { html, pad };
+}
+function ckTileHtml(it, sel) {
+  const d = new Date(), r = ckBuild(it.w, it.h, d, d.getSeconds() % 2 == 0);
+  return `<div class="dv kclk${sel ? " sel" : ""}" data-ri="${it.ri}" data-di="${it.di}" data-w="${it.w}" data-h="${it.h}" style="left:${it.x}px;top:${it.y}px;width:${it.w}px;height:${it.h}px;--pad:${r.pad}px"><div class="kbody">${r.html}</div>`
+    + (sel ? `<div class="kgrip" data-ri="${it.ri}" data-di="${it.di}" title="Kéo để đổi số ô"><svg width="22" height="22" viewBox="0 0 22 22"><path d="M20 6 L6 20 M20 13 L13 20" stroke="#93A1AE" stroke-width="2.5" stroke-linecap="round" fill="none"/></svg></div>` : "") + "</div>";
+}
+
 /* Danh sách phòng có thiết bị = các tab phòng (phòng trống không có tab, giống firmware) */
 const p4Tabs = (sims) => sims.map((d, ri) => (d.length ? ri : -1)).filter((ri) => ri >= 0);
 
 /* Tab một phòng: lưới vừa khít khung (ROWS hàng), hết chỗ thì chia trang ngang. Trang k nằm ở x = k * INNER */
 function p4Room(devs, ri) {
   const pk = p4Pack(devs, P4.ROWS), items = [];
-  pk.forEach((pg, k) => pg.forEach((p) => items.push({ kind: p.mini ? "page" : "tile", ri, di: p.di, x: k * P4.INNER + p.c * (P4.CW + P4.GAP), y: p.r * (P4.RH + P4.GAP),
+  pk.forEach((pg, k) => pg.forEach((p) => items.push({ kind: devs[p.di].type === "clock" ? "clock" : p.mini ? "page" : "tile", ri, di: p.di, x: k * P4.INNER + p.c * (P4.CW + P4.GAP), y: p.r * (P4.RH + P4.GAP),
     w: p.w * P4.CW + (p.w - 1) * P4.GAP, h: p.h * P4.RH + (p.h - 1) * P4.GAP })));
   return { items, pages: 1, hpages: pk.length, total: P4.PAGES_H, mode: "room" };
 }
@@ -541,7 +616,7 @@ const p4Look = (sm, H) => tileLook(sm, H);
 class ScreenHubPanel extends HTMLElement {
   set hass(h) { this._hass = h; if (!this._init) { this._init = true; this._boot(); } else this._schedPv(); }
   disconnectedCallback() {
-    clearInterval(this._clk); clearTimeout(this._pvT); this._ro?.disconnect();
+    clearInterval(this._clk); clearInterval(this._ckT); clearTimeout(this._pvT); this._ro?.disconnect();
     window.removeEventListener("resize", this._onResize);
   }
   set narrow(v) { if (this._narrow !== v) { this._narrow = v; if (this.s) this._render(); } }
@@ -567,6 +642,10 @@ class ScreenHubPanel extends HTMLElement {
     if (this.s.entries.length) await this._load(this.s.entries[0].entry_id);
     this._render();
     this._clk = setInterval(() => { const c = root.querySelector(".clk"); if (c) c.textContent = hhmm(); }, 15000);
+    this._ckT = setInterval(() => {                           // thẻ Đồng hồ P4: vẽ lại mỗi giây (nháy dấu ":" và đổi phút / ngày)
+      if (this._drag || this._ckBusy) return;
+      root.querySelectorAll(".kclk").forEach((e) => { const dd = new Date(), r = ckBuild(+e.dataset.w, +e.dataset.h, dd, dd.getSeconds() % 2 == 0), b = e.querySelector(".kbody"); if (b && b.dataset.s !== r.html) { b.innerHTML = r.html; b.dataset.s = r.html; } e.style.setProperty("--pad", r.pad + "px"); });
+    }, 1000);
     this._ro = new ResizeObserver(() => { clearTimeout(this._rt); this._rt = setTimeout(() => this._fitPv(), 60); });
     this._ro.observe(this);
     this._onResize = () => { clearTimeout(this._rt); this._rt = setTimeout(() => this._fitPv(), 60); };
@@ -764,6 +843,30 @@ class ScreenHubPanel extends HTMLElement {
       .ins.cell{border-radius:14px;box-sizing:border-box;background:rgba(61,139,253,.22);border:2px solid #3D8BFD;box-shadow:none}
       .ins.cell.bad{background:rgba(255,69,58,.16);border-color:#FF453A}
       .ins.cell.swap{border-style:dashed}
+      .kclk{border-radius:20px;background:#161D26;box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);overflow:hidden;cursor:grab;color:#E8EEF4}
+      .kclk.sel{box-shadow:0 0 0 2px #10151A,0 0 0 4px #fff}
+      .kbody{position:absolute;inset:0}
+      .kin{position:absolute;inset:0;box-sizing:border-box;display:flex;padding:var(--pad,12px)}
+      .kcol{flex-direction:column}.kc{align-items:center;justify-content:center}
+      .ktm{font-weight:500;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+      .kdim{color:#93A1AE}
+      .kmg{display:grid}.kmg i{font-style:normal;display:grid;place-items:center}
+      .kmg i.kh{color:#93A1AE}.kmg i.ko b{color:#46525F}.kmg i.ksu{color:#FF8A80}
+      .kmg b{font-weight:400;display:grid;place-items:center;border-radius:50%}
+      .kmg b.ktd{background:#4C8DFF;color:#fff;font-weight:500}
+      .kmt{font-weight:500;margin-bottom:4px}
+      .kwk{display:flex;gap:4px}
+      .kwk div{display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:14px;background:rgba(255,255,255,.05);font-weight:500}
+      .kwk div small{color:#93A1AE;font-weight:400}
+      .kwk div.kt{background:#4C8DFF;color:#fff}.kwk div.kt small{color:#dbe8ff}
+      .kwk div.ksu:not(.kt){color:#FF8A80}
+      .kvr{display:flex;justify-content:space-between;align-items:center;padding:0 12px;border-radius:12px}
+      .kvr.kt{background:#4C8DFF;color:#fff}.kvr.kt span{color:#dbe8ff}
+      .kvr.ksu:not(.kt) b{color:#FF8A80}.kvr b{font-weight:500}
+      .kpb{height:5px;border-radius:3px;background:#2A343F;overflow:hidden}.kpb i{display:block;height:100%;background:#4C8DFF}
+      .kgrip{position:absolute;right:0;bottom:0;width:44px;height:44px;cursor:nwse-resize;touch-action:none;z-index:5}
+      .kgrip svg{position:absolute;right:8px;bottom:8px}
+      .ghost .kgrip{display:none}
       .gc{position:absolute;box-sizing:border-box;border:1px dashed #33414F;border-radius:12px;pointer-events:none}
       .emp{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:0 24px;text-align:center;
            font-size:16px;line-height:21px;color:#93A1AE}
@@ -958,7 +1061,8 @@ class ScreenHubPanel extends HTMLElement {
       .onlyfree{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;color:var(--secondary-text-color);cursor:pointer}
       .onlyfree input{height:auto;width:16px;margin:0}
       .addlist{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
-      .addlist button{flex:1 1 auto}
+      .addlist button{flex:1 1 0;min-width:0;padding-left:8px;padding-right:8px}
+      .addlist button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       @media (max-width:600px){
         :host{padding:8px 10px 56px;--ctl:42px}
         .top{margin:0 -10px;padding:6px 10px}
@@ -1058,6 +1162,7 @@ class ScreenHubPanel extends HTMLElement {
       const sm = sims[it.ri][it.di], sel = !!loc && loc.di >= 0 && loc.ri === it.ri && loc.di === it.di;
       if (it.kind === "page")
         return `<div class="dv fp ${p4 ? "mini4" : "mini"}${sel ? " sel" : ""}" data-ri="${it.ri}" data-di="${it.di}" style="left:${it.x}px;top:${it.y}px;width:${it.w}px;height:${it.h}px">${p4 ? p4MiniHtml(sm, it.w, it.h, this._hass) : miniHtml(sm, it.w, it.h, this._hass)}</div>`;
+      if (it.kind === "clock") return ckTileHtml(it, sel);
       if (p4) return p4TileHtml(it, sm, p4Look(sm, this._hass), sm.icon, sel);
       return this._tileHtml(it, sm, sel);
     }).join("");
@@ -1212,6 +1317,7 @@ class ScreenHubPanel extends HTMLElement {
         tv.scrollTo({ left: to * P4.INNER, behavior: "smooth" });
       }, { passive: false });
     }
+    root.querySelectorAll(".kgrip").forEach((g) => g.addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); this._ckResize(g); }));
     root.querySelectorAll("[data-p4t]").forEach((b) => b.addEventListener("click", () => {
       const f = this._floor; if (!f) return;
       const ri = this._pv?.roomIdx?.[+b.dataset.p4t];
@@ -1230,7 +1336,7 @@ class ScreenHubPanel extends HTMLElement {
       if (d) { s.picker = d; this._render(); }
     });
     scr.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 || e.target.closest(".sbar,.p4top,.p4dim,.p4pop,.emp")) return;
+      if (e.button !== 0 || e.target.closest(".sbar,.p4top,.p4dim,.p4pop,.emp,.kgrip")) return;
       const el = e.target.closest(".dv"), hd = e.target.closest(".h"), x0 = e.clientX, y0 = e.clientY;
       let drag = null;
       this._pd = true;
@@ -1253,6 +1359,31 @@ class ScreenHubPanel extends HTMLElement {
       window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
     });
     this._dots(); this._p4dots();
+  }
+
+  /* Đổi cỡ thẻ Đồng hồ bằng cách kéo góc dưới phải: cố định vị trí các thẻ trong phòng (gp), chỉ nhận cỡ mới khi mọi thẻ vẫn nằm đúng ô của mình */
+  _ckResize(grip) {
+    const s = this.s, ri = +grip.dataset.ri, di = +grip.dataset.di, f = this._floor, pv = this._pv;
+    const room = f?.rooms[ri], dev = room?.devices[di];
+    if (!dev || !pv?.sims?.[ri]) return;
+    const sims = pv.sims[ri], pack0 = p4Pack(sims, P4.ROWS);
+    pack0.forEach((pg, k) => pg.forEach((q) => { room.devices[q.di].gp = [k, q.r, q.c]; }));
+    const org = grip.closest(".dv").getBoundingClientRect(), [c0, r0] = [dev.gp[2], dev.gp[1]];
+    this._ckBusy = true;
+    const mv = (ev) => {
+      const k = this._k || 1, x = (ev.clientX - org.left) / k, y = (ev.clientY - org.top) / k;
+      const cols = ckClamp(Math.round((x + P4.GAP) / (P4.CW + P4.GAP)), 1, P4.COLS - c0), rows = ckClamp(Math.round((y + P4.GAP) / (P4.RH + P4.GAP)), 1, P4.ROWS - r0);
+      const cur = ckSize(dev);
+      if (cols === cur[0] && rows === cur[1]) return;
+      const old = dev.cz; dev.cz = [cols, rows];
+      const pk = p4Pack(sims, P4.ROWS);
+      const ok = pk.length === pack0.length && pk.every((pg, kk) => pg.every((q) => { const g = room.devices[q.di].gp; return g[0] === kk && g[1] === q.r && g[2] === q.c; }))
+        && pk.reduce((n, pg) => n + pg.length, 0) === room.devices.length;
+      if (!ok) { dev.cz = old; return; }
+      this._dirty(); this._renderPreview(); this._renderInsp();
+    };
+    const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); this._ckBusy = false; this._touch(); };
+    window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
   }
 
   /* Dải chấm phân trang của tab phòng (P4): chấm dài = trang đang xem */
@@ -1414,10 +1545,13 @@ class ScreenHubPanel extends HTMLElement {
     const crumb = `<div class="crumb"><a data-act="toFloor">${esc(f.name)}</a>${room ? ` › ${dev ? `<a data-act="toRoom">${esc(room.name)}</a> › <b>${esc(dev.name || this._sim(dev).name)}</b>` : `<b>${esc(room.name)}</b>`}` : ""}</div>`;
 
     if (dev) {
-      const eid = dev.entity_id, dm = eid.split(".")[0], virtual = dm === "solar" || dm === "energy";
+      const eid = dev.entity_id, dm = eid.split(".")[0], virtual = dm === "solar" || dm === "energy" || dm === "clock";
       let opts = "";
       const p4 = this._model() === "p4", SZ = p4 ? P4_SIZES : CARD_SIZES;   // P4: "Toàn màn hình" hiện thành thẻ mini 2x2 ngay trong lưới
       if (p4 && (dm === "light" || dm === "fan" || dm === "media_player")) opts += fld("Kích thước thẻ", sel("miniSize", [[0, "Thẻ 1x1"], [1, "Thẻ 2x2"]], dev.mini ? 1 : 0));
+      if (dm === "clock") { const [cc, rr] = ckSize(dev); const rng = (n) => Array.from({ length: n }, (_, i) => [i + 1, String(i + 1)]);
+        opts += fld("Số cột", sel("ckCols", rng(6), cc)) + fld("Số hàng", sel("ckRows", rng(4), rr))
+          + `<p class="ihint">Cỡ ${cc}x${rr} ô. Bố cục giờ / lịch tự đổi theo cỡ; kéo góc dưới phải của thẻ trên màn hình để đổi nhanh, kéo cả thẻ để đặt vào ô bất kỳ.</p>`; }
       if (dm === "cover") opts += fld("Kiểu hiển thị", sel("coverStyle", COVER_STYLES, dev.cover_style || this._defaultCover(eid)))
         + fld("Kích thước thẻ", sel("coverSize", SZ, dev.cover_size || "full"));
       if (dm === "climate") opts += fld("Kích thước thẻ", sel("climateStyle", SZ, dev.climate_style || "full"));
@@ -1430,7 +1564,7 @@ class ScreenHubPanel extends HTMLElement {
       return `${crumb}
         <div class="itag">Thiết bị</div>
         <div class="ih"><button class="iconbtn" data-act="pickIcon" title="Chọn icon">${this._iconCell(dev.icon || "mdi:help-circle-outline")}</button>
-          <input data-f="devName" value="${esc(dev.name)}" maxlength="24" placeholder="${esc(dm === "solar" ? "Hệ thống NLMT" : dm === "energy" ? "Biểu đồ ĐNTT" : this._stateName(eid))}"></div>
+          <input data-f="devName" value="${esc(dev.name)}" maxlength="24" placeholder="${esc(dm === "clock" ? "Đồng hồ" : dm === "solar" ? "Hệ thống NLMT" : dm === "energy" ? "Biểu đồ ĐNTT" : this._stateName(eid))}"></div>
         <div class="eid" title="${esc(eid)}">${virtual ? "Thiết bị ảo (không có thực thể HA)" : esc(eid)}</div>
         ${opts}
         ${fld("Thuộc phòng", sel("moveRoom", f.rooms.map((r, i) => [i, r.name]), loc.ri))}
@@ -1487,6 +1621,9 @@ class ScreenHubPanel extends HTMLElement {
       case "pickIcon": if (dev) { s.picker = dev; this._render(); } return;
       case "solarCfg": if (dev) { s.solarCfg = dev; this._render(); } return;
       case "energyCfg": if (dev) { s.energyAll = false; s.energyCfg = dev; this._render(); } return;
+      case "addClock": if (s.addTo) {
+        const d = { entity_id: "clock." + uid(), name: "Đồng hồ", icon: "mdi:clock-outline", cz: [3, 2] };
+        s.addTo.devices.push(d); s.sel = d; s.selRoom = null; s.addTo = null; s.pvJump = true; this._touch(); } return;
       case "closeAdd": s.addTo = null; return this._render();
       case "addSolar": if (s.addTo) {                            // thiết bị ảo: không có entity trong HA, cảm biến chọn ở thẻ riêng
         const d = { entity_id: "solar." + uid(), name: "Hệ thống NLMT", icon: "mdi:solar-power", solar_style: "compact", sensors: {} };
@@ -1517,6 +1654,7 @@ class ScreenHubPanel extends HTMLElement {
     const v = t.value;
     if (k === "width") dev.width = parseFloat(v);
     else if (k === "miniSize") dev.mini = v === "1";
+    else if (k === "ckCols" || k === "ckRows") { const z = ckSize(dev); dev.cz = k === "ckCols" ? [+v, z[1]] : [z[0], +v]; }
     else if (k === "coverStyle") dev.cover_style = v;
     else if (k === "coverSize") dev.cover_size = v;
     else if (k === "climateStyle") dev.climate_style = v;
@@ -1553,6 +1691,7 @@ class ScreenHubPanel extends HTMLElement {
         <div class="addlist">
           <button data-act="addSolar" title="Thẻ giám sát hệ thống năng lượng mặt trời (Inverter)">${ic("solar-power")}<span>Inverter (NLMT)</span></button>
           <button data-act="addEnergy" title="Biểu đồ điện năng tiêu thụ từng ngày trong tháng">${ic("meter-electric")}<span>Biểu đồ điện năng</span></button>
+          ${this._model() === "p4" ? `<button data-act="addClock" title="Đồng hồ + lịch tự co giãn theo số ô (chỉ màn hình P4)">${ic("clock-outline")}<span>Đồng hồ</span></button>` : ""}
         </div>
         <label class="onlyfree"><input type="checkbox" id="addAll" ${s.addAll ? "checked" : ""}> Hiện cả thiết bị đã dùng ở phòng / tầng khác</label>
         <div class="sugg" id="addList">${this._addListHtml()}</div>

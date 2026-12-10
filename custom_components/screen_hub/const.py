@@ -33,6 +33,8 @@ SOLAR_STYLES = ("compact", "full")
 SOLAR_DEBOUNCE_S = 1.0               # gom các lần cảm biến đổi liên tiếp thành một bản tin
 ENERGY_DOMAIN = "energy"              # thiết bị ảo "Biểu đồ ĐNTT": điện năng tiêu thụ từng ngày trong tháng, tính từ một cảm biến cộng dồn
 ENERGY_STYLES = ("compact", "full")
+CLOCK_DOMAIN = "clock"                # thiết bị ảo "Đồng hồ" (chỉ màn hình P4): giờ + lịch tự co giãn theo số cột x hàng của thẻ, không có state trong HA
+CLOCK_MAX_COLS, CLOCK_MAX_ROWS = 6, 4
 ENERGY_DEBOUNCE_S = 5.0              # gom các lần cảm biến đổi liên tiếp thành một bản tin
 ENERGY_SAVE_DELAY_S = 30             # trì hoãn ghi đĩa để không ghi mỗi lần cảm biến nhích
 ENERGY_KEEP_DAYS = 400               # giữ số liệu từng ngày tối đa ~13 tháng
@@ -41,7 +43,7 @@ CLIMATE_DOMAIN = "climate"
 CLIMATE_STYLES = ("compact", "full")   # máy lạnh: thẻ thu nhỏ (chạm để mở lớp phủ) hoặc toàn màn hình; layout cũ chưa khai báo = toàn màn hình
 COVER_SIZES = ("compact", "full")      # rèm / cửa cuốn: như trên (khác với cover_style là kiểu vẽ rèm / cửa cuốn)
 MEDIA_DOMAIN = "media_player"        # loa / trình phát nhạc: thẻ màu tím, chạm để mở giao diện điều khiển
-SUPPORTED_DOMAINS = TOGGLE_DOMAINS | ACTION_DOMAINS | SENSOR_DOMAINS | {WEATHER_DOMAIN, COVER_DOMAIN, CLIMATE_DOMAIN, MEDIA_DOMAIN, SOLAR_DOMAIN, ENERGY_DOMAIN}
+SUPPORTED_DOMAINS = TOGGLE_DOMAINS | ACTION_DOMAINS | SENSOR_DOMAINS | {WEATHER_DOMAIN, COVER_DOMAIN, CLIMATE_DOMAIN, MEDIA_DOMAIN, SOLAR_DOMAIN, ENERGY_DOMAIN, CLOCK_DOMAIN}
 
 # Icon mặc định theo domain khi người dùng chưa chọn
 DEFAULT_ICON = {
@@ -50,7 +52,7 @@ DEFAULT_ICON = {
     "script": "mdi:play", "button": "mdi:gesture-tap-button",
     "sensor": "mdi:thermometer", "binary_sensor": "mdi:eye",
     "climate": "mdi:thermostat", "media_player": "mdi:speaker", "input_boolean": "mdi:toggle-switch",
-    "automation": "mdi:cog", "weather": "mdi:weather-cloudy", "solar": "mdi:solar-power", "energy": "mdi:meter-electric",
+    "automation": "mdi:cog", "weather": "mdi:weather-cloudy", "solar": "mdi:solar-power", "energy": "mdi:meter-electric", "clock": "mdi:clock-outline",
 }
 
 # Kiểu hiển thị của entity cover trên màn hình

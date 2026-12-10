@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 
 from .solar import RETIRED_ROLES as SOLAR_RETIRED_ROLES, ROLES as SOLAR_ROLES
 
-from .const import (ACTION_DOMAINS, CARD_WIDTHS, CLIMATE_DOMAIN, CLIMATE_STYLES, COVER_DOMAIN, COVER_SIZES, COVER_STYLES, CURTAIN_CLASSES, DEFAULT_ICON, ENERGY_DOMAIN, ENERGY_STYLES,
+from .const import (ACTION_DOMAINS, CARD_WIDTHS, CLOCK_DOMAIN, CLOCK_MAX_COLS, CLOCK_MAX_ROWS, CLIMATE_DOMAIN, CLIMATE_STYLES, COVER_DOMAIN, COVER_SIZES, COVER_STYLES, CURTAIN_CLASSES, DEFAULT_ICON, ENERGY_DOMAIN, ENERGY_STYLES,
                     ICONS_KEY, MAX_DEVICES_PER_ROOM, MAX_DEVICES_TOTAL, FAN_DOMAIN, MEDIA_DOMAIN, SOLAR_DOMAIN, SOLAR_STYLES, WEATHER_DOMAIN, WEATHER_STYLES,
                     MAX_FLOORS, MAX_NAME_LEN, MAX_ROOMS_PER_FLOOR, SUPPORTED_DOMAINS,
                     TOGGLE_DOMAINS)
@@ -89,6 +89,7 @@ DEVICE_SCHEMA = vol.Schema({
     vol.Optional("sensors", default=dict): _solar_sensors,                      # chỉ dùng cho solar.*: role -> cảm biến
     vol.Optional("width", default=1): vol.In(CARD_WIDTHS),                  # độ rộng thẻ (chỉ dùng cho sensor)
     vol.Optional("mini", default=False): bool,
+    vol.Optional("cz"): vol.All([int], vol.Length(min=2, max=2), lambda v: [max(1, min(CLOCK_MAX_COLS, v[0])), max(1, min(CLOCK_MAX_ROWS, v[1]))]),   # clock.*: cỡ thẻ [cột, hàng] trên lưới 6x4
     vol.Optional("gp"): vol.All([vol.All(int, vol.Range(min=0, max=63))], vol.Length(min=3, max=3)),   # P4: vị trí thẻ tự chọn [trang, hàng, cột] trên lưới 6x4                              # light / fan / media_player: thẻ mini 2x2 (chỉ màn hình P4 hiểu)
 })
 ROOM_SCHEMA = vol.Schema({
@@ -130,6 +131,8 @@ def tile_type(entity_id: str) -> str:
         return "solar"
     if domain == ENERGY_DOMAIN:
         return "energy"
+    if domain == CLOCK_DOMAIN:
+        return "clock"
     if domain in TOGGLE_DOMAINS:
         return "toggle"
     if domain in ACTION_DOMAINS:
@@ -158,6 +161,8 @@ def watch_ids(layout: dict[str, Any]) -> list[str]:
                 elif d["entity_id"].split(".", 1)[0] == ENERGY_DOMAIN:
                     if d.get("energy_sensor"):
                         seen[d["energy_sensor"]] = None
+                elif d["entity_id"].split(".", 1)[0] == CLOCK_DOMAIN:
+                    pass                                        # thiết bị ảo: giờ do màn hình tự lấy, không theo dõi entity nào
                 else:
                     seen[d["entity_id"]] = None
     return list(seen)
@@ -214,6 +219,11 @@ def build_device_layout(layout: dict[str, Any], icons: list[dict[str, Any]],
                     dev["ws"] = "compact"
                 if d.get("mini") and (eid.startswith("light.") or dev["t"] in ("fan", "media")):
                     dev["ws"] = "mini"                          # màn hình S3 bỏ qua; P4 vẽ thẻ mini điều khiển trực tiếp
+                if dev["t"] == "clock":
+                    cz = d.get("cz") or [3, 2]
+                    dev["cz"] = [int(cz[0]), int(cz[1])]        # cỡ thẻ đồng hồ [cột, hàng]; màn hình S3 bỏ qua
+                    if not d["name"]:
+                        dev["n"] = "Đồng hồ"
                 if d.get("gp"):
                     dev["gp"] = list(d["gp"])                   # màn hình S3 bỏ qua; P4 đặt thẻ đúng ô [trang, hàng, cột]
                 devs.append(dev)
