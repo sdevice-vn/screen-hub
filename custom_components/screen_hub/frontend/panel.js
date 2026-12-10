@@ -373,7 +373,7 @@ function ckWeek(d, cw, h, fs) {
 function ckBuild(w, h, d, blink) {
   const pad = ckClamp(Math.round(Math.min(w, h) * .085), 10, 24), iw = w - 2 * pad, ih = h - 2 * pad;
   const wd = (d.getDay() + 6) % 7, day = d.getDate(), mon = d.getMonth() + 1, yr = d.getFullYear();
-  const T = (f) => `<div class="ktm" style="font-size:${f}px;display:flex;align-items:center"><span>${ck2(d.getHours())}</span><i class="kcd" style="width:${f * .34}px;gap:${f * .23}px"><b style="width:${Math.max(3, f * .11)}px;height:${Math.max(3, f * .11)}px"></b><b style="width:${Math.max(3, f * .11)}px;height:${Math.max(3, f * .11)}px"></b></i><span>${ck2(d.getMinutes())}</span></div>`;
+  const T = (f) => `<div class="ktm" style="font-size:${f}px;display:flex;align-items:center"><span>${ck2(d.getHours())}</span><i class="kcd" style="width:${f * .34}px;gap:${f * .23}px"><b style="width:${Math.max(3, f * .11)}px;height:${Math.max(3, f * .11)}px;opacity:${blink ? 1 : .3}"></b><b style="width:${Math.max(3, f * .11)}px;height:${Math.max(3, f * .11)}px;opacity:${blink ? 1 : .3}"></b></i><span>${ck2(d.getMinutes())}</span></div>`;
   const DB = (a, b, al) => `<div style="text-align:${al}"><div style="font-size:${a}px;font-weight:500">${CK_WDL[wd]}</div><div class="kdim" style="font-size:${b}px">${ck2(day)} tháng ${mon}, ${yr}</div></div>`;
   let html;
   if (h < 150) {
