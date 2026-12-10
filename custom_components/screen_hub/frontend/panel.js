@@ -373,7 +373,7 @@ function ckWeek(d, cw, h, fs) {
 function ckBuild(w, h, d, blink) {
   const pad = ckClamp(Math.round(Math.min(w, h) * .085), 10, 24), iw = w - 2 * pad, ih = h - 2 * pad;
   const wd = (d.getDay() + 6) % 7, day = d.getDate(), mon = d.getMonth() + 1, yr = d.getFullYear();
-  const T = (f) => `<div class="ktm" style="font-size:${f}px">${ck2(d.getHours())}<span style="opacity:${blink ? 1 : .25}">:</span>${ck2(d.getMinutes())}</div>`;
+  const T = (f) => `<div class="ktm" style="font-size:${f}px;display:flex;align-items:center"><span>${ck2(d.getHours())}</span><i class="kcd" style="width:${f * .34}px;gap:${f * .23}px"><b style="width:${Math.max(3, f * .11)}px;height:${Math.max(3, f * .11)}px"></b><b style="width:${Math.max(3, f * .11)}px;height:${Math.max(3, f * .11)}px"></b></i><span>${ck2(d.getMinutes())}</span></div>`;
   const DB = (a, b, al) => `<div style="text-align:${al}"><div style="font-size:${a}px;font-weight:500">${CK_WDL[wd]}</div><div class="kdim" style="font-size:${b}px">${ck2(day)} tháng ${mon}, ${yr}</div></div>`;
   let html;
   if (h < 150) {
@@ -851,13 +851,14 @@ class ScreenHubPanel extends HTMLElement {
       .ins.cell{border-radius:14px;box-sizing:border-box;background:rgba(61,139,253,.22);border:2px solid #3D8BFD;box-shadow:none}
       .ins.cell.bad{background:rgba(255,69,58,.16);border-color:#FF453A}
       .ins.cell.swap{border-style:dashed}
-      .kclk{border-radius:20px;background:#161D26;box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);overflow:hidden;cursor:grab;color:#E8EEF4}
-      .kclk.sel{box-shadow:0 0 0 2px #10151A,0 0 0 4px #fff}
+      .kclk{border-radius:20px;background:#161D26;box-shadow:inset 0 0 0 2px rgba(76,141,255,.6);overflow:hidden;cursor:grab;color:#E8EEF4}
+      .kclk.sel{box-shadow:inset 0 0 0 2px rgba(76,141,255,.6),0 0 0 2px #10151A,0 0 0 4px #fff}
       .kbody{position:absolute;inset:0}
       .kin{position:absolute;inset:0;box-sizing:border-box;display:flex;padding:var(--pad,12px)}
       .kcol{flex-direction:column}.kc{align-items:center;justify-content:center}
       .ktm{font-weight:500;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
       .kdim{color:#93A1AE}
+      .kcd{display:flex;flex-direction:column;align-items:center;justify-content:center;font-style:normal}.kcd b{border-radius:50%;background:currentColor;display:block}
       .kmg{display:grid}.kmg i{font-style:normal;display:grid;place-items:center}
       .kmg i.kh{color:#93A1AE}.kmg i.ko b{color:#46525F}.kmg i.ksu{color:#FF8A80}
       .kmg b{font-weight:400;display:grid;place-items:center;border-radius:50%}
