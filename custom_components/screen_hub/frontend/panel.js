@@ -386,7 +386,7 @@ function ckBuild(w, h, d, blink) {
     }
   } else if (w < 200) {
     const f = Math.min(iw / 2.85, ih * .2, 60), dfs = ckClamp(f * .3, 14, 18), rem = ih - f - dfs * 1.4 - 14; let low;
-    if (rem >= 7 * 30) { const rh = Math.min(40, rem / 7); low = '<div style="display:flex;flex-direction:column;gap:2px">';
+    if (rem >= 7 * 30) { const rh = Math.min(52, rem / 7); low = '<div style="display:flex;flex-direction:column;gap:2px">';
       for (let i = 0; i < 7; i++) { const x = new Date(yr, d.getMonth(), day - wd + i); low += `<div class="kvr${i == wd ? " kt" : ""}${i == 6 ? " ksu" : ""}" style="height:${rh - 2}px;font-size:${ckClamp(rh * .45, 13, 20)}px"><span class="kdim">${CK_WD[i]}</span><b>${x.getDate()}</b></div>`; }
       low += "</div>";
     } else low = `<div class="kcol kc" style="flex:1"><div class="kdim" style="font-size:${ckClamp(iw * .12, 14, 18)}px">Tháng ${mon}</div><div class="ktm" style="font-size:${Math.min(iw * .62, rem * .62)}px;color:#6aa0ff">${ck2(day)}</div></div>`;
@@ -402,13 +402,21 @@ function ckBuild(w, h, d, blink) {
         : `<div>${T(f)}<div class="kdim" style="font-size:${dfs}px;margin-top:6px">${CK_WDL[wd]}, ${ck2(day)} tháng ${mon}</div></div>`;
       html = `<div class="kin kcol" style="justify-content:space-between">${top}<div style="margin-top:auto;padding-top:12px">${ckMonth(d, iw / 7, ch, tfs)}</div></div>`;
     } else {
-      const mW = ckClamp(iw * .56, 7 * 34, 7 * 64), lW = iw - mW - 24, f = Math.min(lW / 2.85, ih * .36, 120), wfs = ckClamp(f * .3, 15, 26), dfs = ckClamp(f * .2, 13, 18);
-      const dateH = wfs * 1.3 + dfs * 1.4, R_ = ckMonthRows(d), tfs = ckClamp(ih * .05, 15, 22), ch = ckClamp((ih - tfs * 1.6) / (R_ + 1), 20, 62);
-      let rem = ih - f - dateH - 24, left = `${T(f)}${DB(wfs, dfs, "left")}`;
-      if (rem >= 56 && lW >= 260) { const sh = Math.min(72, rem); left += ckWeek(d, Math.min(84, (lW - 24) / 7), sh, ckClamp(sh * .32, 13, 24)); rem -= sh + 10; }
-      if (rem >= 40) { const doy = Math.floor((d - new Date(yr, 0, 0)) / 864e5), dy = (yr % 4 == 0 && yr % 100 != 0) || yr % 400 == 0 ? 366 : 365;
-        left += `<div><div class="kdim" style="font-size:14px;margin-bottom:6px">Tuần ${ckIsoWeek(d)} · ngày ${doy}/${dy}</div><div class="kpb"><i style="width:${doy / dy * 100}%"></i></div></div>`; }
-      html = `<div class="kin" style="gap:24px;align-items:center"><div class="kcol" style="width:${lW}px;gap:10px;justify-content:center">${left}</div><div style="width:${mW}px">${ckMonth(d, mW / 7, ch, tfs)}</div></div>`;
+      const mW = ckClamp(iw * .56, 7 * 34, 7 * 64), lW = iw - mW - 24, R_ = ckMonthRows(d), tfs = ckClamp(ih * .05, 15, 22), ch = ckClamp((ih - tfs * 1.6) / (R_ + 1), 20, 62);
+      const GMIN = 10, stripMin = 56, progH = 14 * 1.4 + 6 + 5;       // giống hệt sh_clock.cpp: khối tuỳ chọn chỉ thêm khi còn chỗ, khe giữa các khối chia đều (tối đa 36px)
+      let f = Math.min(lW / 2.85, ih * .36, 120), wfs = ckClamp(f * .3, 15, 26), dfs = ckClamp(f * .2, 13, 18), dateH = wfs * 1.3 + dfs * 1.4;
+      if (f + dateH + GMIN > ih) { f = Math.max(24, ih - dateH - GMIN); wfs = ckClamp(f * .3, 15, 26); dfs = ckClamp(f * .2, 13, 18); dateH = wfs * 1.3 + dfs * 1.4; }
+      let used = f + GMIN + dateH, sh = 0, wk = false, prog = false;
+      if (lW >= 260 && ih - used - GMIN >= stripMin) { wk = true; sh = Math.min(72, ih - used - GMIN - (ih - used - GMIN - stripMin >= progH + GMIN ? progH + GMIN : 0)); used += GMIN + sh; }
+      if (ih - used - GMIN >= progH) { prog = true; used += GMIN + progH; }
+      const n = 2 + (wk ? 1 : 0) + (prog ? 1 : 0), gap = ckClamp((ih - (used - GMIN * (n - 1))) / (n - 1), GMIN, 36);
+      let left = `<div style="height:${f}px">${T(f)}</div><div style="height:${dateH}px">${DB(wfs, dfs, "left")}</div>`;
+      if (wk) left += `<div style="height:${sh}px">${ckWeek(d, Math.min(84, (lW - 24) / 7), sh, ckClamp(sh * .32, 13, 24))}</div>`;
+      if (prog) {
+        const doy = Math.floor((d - new Date(yr, 0, 0)) / 864e5), dy = (yr % 4 == 0 && yr % 100 != 0) || yr % 400 == 0 ? 366 : 365;
+        left += `<div style="height:${progH}px"><div class="kdim" style="font-size:14px;margin-bottom:6px;line-height:1.4">Tuần ${ckIsoWeek(d)} · ngày ${doy}/${dy}</div><div class="kpb"><i style="width:${doy / dy * 100}%"></i></div></div>`;
+      }
+      html = `<div class="kin" style="gap:24px;align-items:center"><div class="kcol" style="width:${lW}px;height:${ih}px;gap:${gap}px;justify-content:center">${left}</div><div style="width:${mW}px">${ckMonth(d, mW / 7, ch, tfs)}</div></div>`;
     }
   }
   return { html, pad };
