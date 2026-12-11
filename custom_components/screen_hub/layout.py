@@ -75,6 +75,16 @@ def _energy_sensor(v: Any) -> str:
     return s
 
 
+def _free_pos(v: Any) -> list[int]:
+    """Đồng hồ tự do (chế độ nhiều phòng, ngoài thẻ phòng): [] = tự xếp, [trang, x/8px, y/8px] = vị trí tự chọn."""
+    if not isinstance(v, (list, tuple)) or len(v) not in (0, 3):
+        raise vol.Invalid("fr phải là [] hoặc [trang, x/8px, y/8px]")
+    out = [int(n) for n in v]
+    if any(n < 0 or n > 255 for n in out) or (out and out[0] > 31):
+        raise vol.Invalid("fr ngoài phạm vi")
+    return out
+
+
 DEVICE_SCHEMA = vol.Schema({
     vol.Required("entity_id"): _entity_id,
     vol.Optional("name", default=""): vol.Any("", _name),   # rỗng = dùng friendly_name của HA
@@ -90,6 +100,8 @@ DEVICE_SCHEMA = vol.Schema({
     vol.Optional("width", default=1): vol.In(CARD_WIDTHS),                  # độ rộng thẻ (chỉ dùng cho sensor)
     vol.Optional("mini", default=False): bool,
     vol.Optional("cz"): vol.All([int], vol.Length(min=2, max=2), lambda v: [max(1, min(CLOCK_MAX_COLS, v[0])), max(1, min(CLOCK_MAX_ROWS, v[1]))]),   # clock.*: cỡ thẻ [cột, hàng] trên lưới 6x4
+    vol.Optional("fr"): _free_pos,   # clock.*: thẻ TỰ DO nằm ngoài thẻ phòng (P4 chế độ nhiều phòng); [] = tự xếp, [trang, x/8px, y/8px] = vị trí
+    vol.Optional("mp"): vol.All([vol.All(int, vol.Range(min=0, max=15))], vol.Length(min=2, max=2)),   # P4 chế độ nhiều phòng: ô [hàng, cột] bên trong thẻ phòng
     vol.Optional("gp"): vol.All([vol.All(int, vol.Range(min=0, max=63))], vol.Length(min=3, max=3)),   # P4: vị trí thẻ tự chọn [trang, hàng, cột] trên lưới 6x4                              # light / fan / media_player: thẻ mini 2x2 (chỉ màn hình P4 hiểu)
 })
 ROOM_SCHEMA = vol.Schema({
@@ -97,8 +109,8 @@ ROOM_SCHEMA = vol.Schema({
     vol.Required("name"): _name,
     vol.Optional("devices", default=list): vol.All([DEVICE_SCHEMA], vol.Length(max=MAX_DEVICES_PER_ROOM)),
     # P4 chế độ "multi": cỡ thẻ phòng [cột 2..6, hàng 1..3] và vị trí [trang, cột, y/8px]; thiếu = tự tính / tự xếp
-    vol.Optional("rc"): vol.All([int], vol.Length(min=2, max=2), lambda v: [max(2, min(6, v[0])), max(1, min(3, v[1]))]),
-    vol.Optional("rp"): vol.All([vol.All(int, vol.Range(min=0, max=63))], vol.Length(min=3, max=3)),
+    vol.Optional("rc"): vol.All([int], vol.Length(min=2, max=2), lambda v: [max(1, min(6, v[0])), max(1, min(3, v[1]))]),
+    vol.Optional("rp"): vol.All([vol.All(int, vol.Range(min=0, max=255))], vol.Length(min=3, max=3)),   # [trang, x/8px, y/8px]
 })
 FLOOR_SCHEMA = vol.Schema({
     vol.Required("id"): str,
@@ -224,10 +236,14 @@ def build_device_layout(layout: dict[str, Any], icons: list[dict[str, Any]],
                 if d.get("mini") and (eid.startswith("light.") or dev["t"] in ("fan", "media")):
                     dev["ws"] = "mini"                          # màn hình S3 bỏ qua; P4 vẽ thẻ mini điều khiển trực tiếp
                 if dev["t"] == "clock":
-                    cz = d.get("cz") or [3, 2]
+                    cz = d.get("cz") or [1, 1]                  # mặc định 1x1
                     dev["cz"] = [int(cz[0]), int(cz[1])]        # cỡ thẻ đồng hồ [cột, hàng]; màn hình S3 bỏ qua
+                    if "fr" in d:
+                        dev["fr"] = list(d["fr"])               # đồng hồ tự do: [] = tự xếp, [trang, x/8px, y/8px]; màn hình S3 bỏ qua
                     if not d["name"]:
                         dev["n"] = "Đồng hồ"
+                if d.get("mp"):
+                    dev["mp"] = list(d["mp"])                   # màn hình S3 bỏ qua; P4 (nhiều phòng 1 màn hình) đặt thẻ đúng ô [hàng, cột] trong thẻ phòng
                 if d.get("gp"):
                     dev["gp"] = list(d["gp"])                   # màn hình S3 bỏ qua; P4 đặt thẻ đúng ô [trang, hàng, cột]
                 devs.append(dev)
