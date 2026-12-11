@@ -5,7 +5,11 @@
 
 A central control touchscreen for Home Assistant. Pair the screen with Home Assistant, then design its pages from the Home Assistant app: floors, rooms, devices and icons.
 
-[![Floor 1](https://raw.githubusercontent.com/sdevice-vn/screen-hub/main/docs/floor1.png)](https://raw.githubusercontent.com/sdevice-vn/screen-hub/main/docs/floor1.png) [![Climate](https://raw.githubusercontent.com/sdevice-vn/screen-hub/main/docs/climate.png)](https://raw.githubusercontent.com/sdevice-vn/screen-hub/main/docs/climate.png) [![Cover](https://raw.githubusercontent.com/sdevice-vn/screen-hub/main/docs/cover.png)](https://raw.githubusercontent.com/sdevice-vn/screen-hub/main/docs/cover.png)
+<p align="center">
+  <a href="https://raw.githubusercontent.com/sdevice-vn/screen-hub/main/docs/floor1.png"><img src="https://raw.githubusercontent.com/sdevice-vn/screen-hub/main/docs/floor1.png" width="32%" alt="Floor 1"></a>
+  <a href="https://raw.githubusercontent.com/sdevice-vn/screen-hub/main/docs/climate.png"><img src="https://raw.githubusercontent.com/sdevice-vn/screen-hub/main/docs/climate.png" width="32%" alt="Climate"></a>
+  <a href="https://raw.githubusercontent.com/sdevice-vn/screen-hub/main/docs/cover.png"><img src="https://raw.githubusercontent.com/sdevice-vn/screen-hub/main/docs/cover.png" width="32%" alt="Cover"></a>
+</p>
 
 *(Images are renders of the UI from a simulator.)*
 
