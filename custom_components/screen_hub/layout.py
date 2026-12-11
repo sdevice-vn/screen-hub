@@ -96,11 +96,15 @@ ROOM_SCHEMA = vol.Schema({
     vol.Required("id"): str,
     vol.Required("name"): _name,
     vol.Optional("devices", default=list): vol.All([DEVICE_SCHEMA], vol.Length(max=MAX_DEVICES_PER_ROOM)),
+    # P4 chế độ "multi": cỡ thẻ phòng [cột 2..6, hàng 1..3] và vị trí [trang, cột, y/8px]; thiếu = tự tính / tự xếp
+    vol.Optional("rc"): vol.All([int], vol.Length(min=2, max=2), lambda v: [max(2, min(6, v[0])), max(1, min(3, v[1]))]),
+    vol.Optional("rp"): vol.All([vol.All(int, vol.Range(min=0, max=63))], vol.Length(min=3, max=3)),
 })
 FLOOR_SCHEMA = vol.Schema({
     vol.Required("id"): str,
     vol.Required("name"): _name,
     vol.Optional("rooms", default=list): vol.All([ROOM_SCHEMA], vol.Length(max=MAX_ROOMS_PER_FLOOR)),
+    vol.Optional("mode", default="tab"): vol.In(["tab", "multi"]),   # P4: "tab" = mỗi phòng một tab; "multi" = nhiều thẻ phòng trên một màn hình
 })
 LAYOUT_SCHEMA = vol.Schema({
     vol.Required("floors"): vol.All([FLOOR_SCHEMA], vol.Length(max=MAX_FLOORS)),
@@ -227,8 +231,13 @@ def build_device_layout(layout: dict[str, Any], icons: list[dict[str, Any]],
                 if d.get("gp"):
                     dev["gp"] = list(d["gp"])                   # màn hình S3 bỏ qua; P4 đặt thẻ đúng ô [trang, hàng, cột]
                 devs.append(dev)
-            rooms.append({"n": r["name"], "d": devs})
-        out_floors.append({"n": f["name"], "r": rooms})
+            room_out = {"n": r["name"], "d": devs}
+            if r.get("rc"):
+                room_out["rc"] = list(r["rc"])
+            if r.get("rp"):
+                room_out["rp"] = list(r["rp"])
+            rooms.append(room_out)
+        out_floors.append({"n": f["name"], "r": rooms, "m": 1 if f.get("mode") == "multi" else 0})
     return {"f": out_floors}
 
 
@@ -239,9 +248,14 @@ def build_device_messages(layout: dict[str, Any], icons: list[dict[str, Any]],
     ESP32 giới hạn ~15KB mỗi tin. Màn hình chỉ áp dụng layout khi nhận `layout_end`."""
     compact = build_device_layout(layout, icons, friendly, device_classes)["f"]
     msgs: list[dict[str, Any]] = [
-        {"type": "layout_begin", "rev": rev, "floors": [f["n"] for f in compact]}]
+        {"type": "layout_begin", "rev": rev, "floors": [f["n"] for f in compact],
+         "fm": [f["m"] for f in compact]}]
     for fi, f in enumerate(compact):
         for r in f["r"]:
-            msgs.append({"type": "room", "rev": rev, "fi": fi, "n": r["n"], "d": r["d"]})
+            msg = {"type": "room", "rev": rev, "fi": fi, "n": r["n"], "d": r["d"]}
+            for key in ("rc", "rp"):
+                if key in r:
+                    msg[key] = r[key]
+            msgs.append(msg)
     msgs.append({"type": "layout_end", "rev": rev})
     return msgs

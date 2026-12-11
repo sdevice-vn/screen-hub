@@ -310,15 +310,16 @@ const modelOf = (title, ver) => (/p4/i.test(String(ver || "")) || /(^|[^a-z0-9])
 const ckSize = (d) => { const z = Array.isArray(d.cz) ? d.cz : [3, 2]; return [Math.max(1, Math.min(6, Math.trunc(+z[0]) || 3)), Math.max(1, Math.min(4, Math.trunc(+z[1]) || 2))]; };
 const p4Dim = (sm) => sm.type === "clock" ? ckSize(sm.d) : sm.full ? [2, 2] : [Math.max(1, Math.min(P4.COLS, Math.trunc(sm.span / 2))), 1];
 
+const p4Fit = (sm, C, R) => { const d = p4Dim(sm); return [Math.min(d[0], C), sm.type === "clock" ? Math.min(d[1], R) : d[1]]; };   // khung nhỏ (thẻ phòng): chỉ đồng hồ tự co cho vừa, thẻ 2x2 thì phòng phải đủ chỗ
 /* pack_devices(): (1) thẻ có vị trí tự chọn gp=[trang,hàng,cột] vào đúng ô nếu còn trống và nằm trong lưới 6x4,
    (2) các thẻ còn lại (chưa đặt / ô bị trùng) tự xếp vào ô trống đầu tiên theo thứ tự, hết chỗ thì sang trang mới, (3) bỏ các trang trống.
    Phải giống hệt pack_devices() trong sh_ui.cpp */
-function p4Pack(devs, rowsLimit) {
-  const R = rowsLimit > 0 ? rowsLimit : 1000, pages = [], occ = [];
+function p4Pack(devs, rowsLimit, colsLimit, noGp) {
+  const R = rowsLimit > 0 ? rowsLimit : 1000, C = colsLimit > 0 ? colsLimit : P4.COLS, pages = [], occ = [];
   const page = (k) => { while (pages.length <= k) { pages.push([]); occ.push([]); } };
-  const cell = (k, r, c) => { const o = occ[k]; while (o.length <= r) o.push(new Array(P4.COLS).fill(0)); return o[r][c]; };
+  const cell = (k, r, c) => { const o = occ[k]; while (o.length <= r) o.push(new Array(C).fill(0)); return o[r][c]; };
   const fits = (k, r, c, w, h) => {
-    if (r < 0 || c < 0 || c + w > P4.COLS || r + h > R) return false;
+    if (r < 0 || c < 0 || c + w > C || r + h > R) return false;
     for (let rr = 0; rr < h; rr++) for (let cc = 0; cc < w; cc++) if (cell(k, r + rr, c + cc)) return false;
     return true;
   };
@@ -328,18 +329,18 @@ function p4Pack(devs, rowsLimit) {
   };
   const done = new Array(devs.length).fill(false);
   devs.forEach((sm, di) => {
-    const g = sm.d && sm.d.gp;
+    const g = !noGp && sm.d && sm.d.gp;
     if (!Array.isArray(g) || g.length < 3 || !g.every((n) => Number.isInteger(n))) return;
-    const [k, r, c] = g, [w, h] = p4Dim(sm);
+    const [k, r, c] = g, [w, h] = p4Fit(sm, C, R);
     if (k < 0 || k >= 32) return;
     page(k);
     if (fits(k, r, c, w, h)) { put(k, r, c, w, h, di, !!sm.full); done[di] = true; }
   });
   devs.forEach((sm, di) => {
     if (done[di]) return;
-    const [w, h] = p4Dim(sm);
+    const [w, h] = p4Fit(sm, C, R);
     for (let k = 0; k < pages.length; k++)
-      for (let r = 0; r + h <= R; r++) for (let c = 0; c + w <= P4.COLS; c++)
+      for (let r = 0; r + h <= R; r++) for (let c = 0; c + w <= C; c++)
         if (!done[di] && fits(k, r, c, w, h)) { put(k, r, c, w, h, di, !!sm.full); done[di] = true; }
     if (!done[di]) { page(pages.length); put(pages.length - 1, 0, 0, w, h, di, !!sm.full); done[di] = true; }
   });
@@ -437,6 +438,55 @@ function p4Room(devs, ri) {
     w: p.w * P4.CW + (p.w - 1) * P4.GAP, h: p.h * P4.RH + (p.h - 1) * P4.GAP })));
   return { items, pages: 1, hpages: pk.length, total: P4.PAGES_H, mode: "room" };
 }
+
+/* ---------- Chế độ "Nhiều phòng 1 màn hình" (P4): mỗi phòng là một thẻ gồm tiêu đề + lưới thiết bị c x k ô; các thẻ phòng nằm tự do trên trang 992x506.
+   Kéo tiêu đề = dời cả phòng cùng thiết bị, kéo góc dưới phải = đổi cỡ. Phải giống hệt pack_rooms() / room_size() trong sh_ui.cpp ---------- */
+const RM = { HDR: 48, HG: 6, VG: 14, Y: 8, CMIN: 2, KMAX: 3 };
+const rmW = (c) => c * P4.CW + (c - 1) * P4.GAP, rmH = (k) => RM.HDR + RM.HG + k * P4.RH + (k - 1) * P4.GAP;
+const rmFit = (sims, c, k) => { const pk = p4Pack(sims, k, c, true); return pk.length === 1 && pk[0].length === sims.length && pk[0].every((q) => q.r + q.h <= k && q.c + q.w <= c); };   // (thẻ đầu tiên của trang mới luôn được đặt, nên phải kiểm tra thật sự nằm trong khung)
+function rmSize(sims, rc) {
+  let c0 = RM.CMIN, k0 = 1;
+  if (Array.isArray(rc) && rc.length === 2 && rc.every(Number.isInteger)) { c0 = Math.max(RM.CMIN, Math.min(P4.COLS, rc[0])); k0 = Math.max(1, Math.min(RM.KMAX, rc[1])); if (rmFit(sims, c0, k0)) return { c: c0, k: k0 }; }
+  let best = null;                                           // cỡ nhỏ nhất (>= cỡ đã chọn) chứa đủ thiết bị; không có thì 6x3
+  for (let c = c0; c <= P4.COLS; c++) for (let k = k0; k <= RM.KMAX; k++) { if (best && c * k >= best.c * best.k) continue; if (rmFit(sims, c, k)) best = { c, k }; }
+  return best || { c: P4.COLS, k: RM.KMAX };
+}
+const rmHit = (a, b) => a.col < b.col + b.c && b.col < a.col + a.c && a.y < b.y + b.h + RM.VG && b.y < a.y + a.h + RM.VG;
+const rmOk = (r, others) => r.col >= 0 && r.col + r.c <= P4.COLS && r.y >= 0 && r.y + r.h <= P4.PAGES_H && !others.some((o) => rmHit(o, r));
+/* its = [{c,k,rp}] -> các trang [[{i,c,k,h,col,y}]]: (1) phòng có vị trí rp=[trang,cột,y/8] đặt đúng chỗ nếu không đè phòng khác, (2) còn lại vào chỗ trống đầu tiên (cột trước, y sau), hết chỗ thì sang trang mới */
+function rmPack(its) {
+  const pages = [], done = new Array(its.length).fill(false), page = (k) => { while (pages.length <= k) pages.push([]); };
+  its.forEach((it, i) => {
+    const g = it.rp;
+    if (!Array.isArray(g) || g.length < 3 || !g.every(Number.isInteger)) return;
+    const [k, col, y8] = g; if (k < 0 || k >= 32 || y8 < 0) return;
+    page(k); const r = { i, c: it.c, k: it.k, h: rmH(it.k), col, y: y8 * RM.Y };
+    if (rmOk(r, pages[k])) { pages[k].push(r); done[i] = true; }
+  });
+  its.forEach((it, i) => {
+    if (done[i]) return;
+    const h = rmH(it.k);
+    for (let k = 0; k < pages.length && !done[i]; k++)
+      for (let col = 0; col + it.c <= P4.COLS && !done[i]; col++)
+        for (let y = 0; y + h <= P4.PAGES_H && !done[i]; y += RM.Y) { const r = { i, c: it.c, k: it.k, h, col, y }; if (rmOk(r, pages[k])) { pages[k].push(r); done[i] = true; } }
+    if (!done[i]) { page(pages.length); pages[pages.length - 1].push({ i, c: it.c, k: it.k, h, col: 0, y: 0 }); done[i] = true; }
+  });
+  const out = pages.filter((pg) => pg.length);
+  return out.length ? out : [[]];
+}
+function p4Multi(f, sims) {
+  const idx = sims.map((d, ri) => (d.length ? ri : -1)).filter((ri) => ri >= 0);
+  const its = idx.map((ri) => ({ ri, ...rmSize(sims[ri], f.rooms[ri].rc), rp: f.rooms[ri].rp })), items = [], rooms = [], pk = rmPack(its);
+  pk.forEach((pg, kp) => pg.forEach((r) => {
+    const it = its[r.i], x0 = kp * P4.INNER + r.col * (P4.CW + P4.GAP), dp = (p4Pack(sims[it.ri], it.k, it.c, true)[0]) || [];
+    const room = { kind: "room", ri: it.ri, x: x0, y: r.y, w: rmW(it.c), h: r.h, c: it.c, k: it.k, page: kp, col: r.col, y8: r.y / RM.Y, over: sims[it.ri].length - dp.length };
+    rooms.push(room); items.push(room);
+    dp.forEach((p) => items.push({ kind: sims[it.ri][p.di].type === "clock" ? "clock" : p.mini ? "page" : "tile", ri: it.ri, di: p.di,
+      x: x0 + p.c * (P4.CW + P4.GAP), y: r.y + RM.HDR + RM.HG + p.r * (P4.RH + P4.GAP), w: p.w * P4.CW + (p.w - 1) * P4.GAP, h: p.h * P4.RH + (p.h - 1) * P4.GAP }));
+  }));
+  return { items, rooms, pages: 1, hpages: pk.length, total: P4.PAGES_H, mode: "multi" };
+}
+const rmLights = (sims) => sims.filter((sm) => sm.type === "toggle" && String(sm.d.entity_id).startsWith("light."));
 
 const P4_TINT = { sensor: "#7DD3FC", action: "#C4B5FD", weather: "#7DD3FC", solar: "#FCD34D", energy: "#5EEAD4", cover: "#93C5FD", media: "#C4B5FD" };
 /* Thẻ nhỏ P4 (build_tile): ô 157x119 - huy hiệu icon 40px + viên trạng thái ở hàng trên, tên (tối đa 2 dòng, 1 dòng với cảm biến) ở đáy thẻ */
@@ -876,6 +926,20 @@ class ScreenHubPanel extends HTMLElement {
       .kgrip{position:absolute;right:0;bottom:0;width:44px;height:44px;cursor:nwse-resize;touch-action:none;z-index:5}
       .kgrip svg{position:absolute;right:8px;bottom:8px}
       .ghost .kgrip{display:none}
+      .rmh4{position:absolute;display:flex;align-items:center;gap:8px;box-sizing:border-box;padding:0 2px;cursor:grab;color:#E8EEF4;touch-action:none}
+      .rmh4 .rtx{flex:1;min-width:0;display:flex;flex-direction:column}
+      .rmh4 .rtx b{font-size:20px;line-height:24px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .rmh4 .rtx span{font-size:16px;line-height:19px;color:#93A1AE;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .rmh4 .rtx u{text-decoration:none;color:#FF8A80}
+      .rmh4.sel .rtx b{text-decoration:underline;text-underline-offset:4px}
+      .rmh4 .rpl{font-style:normal;font-size:16px;height:26px;line-height:26px;padding:0 10px;border-radius:13px;background:#1E2832;color:#93A1AE;white-space:nowrap}
+      .rmh4 .rpl.on{background:rgba(255,179,0,.18);color:#FFB300}
+      .rmh4 .rbt{width:40px;height:40px;border-radius:20px;background:#1E2832;color:#93A1AE;display:flex;align-items:center;justify-content:center;flex:none}
+      .rmh4 .rbt.on{background:#FFB300;color:#1B1B1B}
+      .rgrip{position:absolute;width:30px;height:30px;cursor:nwse-resize;touch-action:none;z-index:6;opacity:.75}
+      .rgrip:hover{opacity:1}
+      .ghost.rmghost .rgrip{display:none}
+      .p4sum{font-size:18px;color:#93A1AE;white-space:nowrap;padding:0 6px}
       .gc{position:absolute;box-sizing:border-box;border:1px dashed #33414F;border-radius:12px;pointer-events:none}
       .emp{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:0 24px;text-align:center;
            font-size:16px;line-height:21px;color:#93A1AE}
@@ -1160,10 +1224,12 @@ class ScreenHubPanel extends HTMLElement {
     let tab = p4 && f && roomIdx.length ? Math.min(s.p4tab[f.id] || 0, roomIdx.length - 1) : -1;
     if (p4 && f && s.pvJump && loc && tab >= 0 && roomIdx[tab] !== loc.ri) { const k = roomIdx.indexOf(loc.ri); if (k >= 0) { tab = k; s.pvX = 0; } }
     if (p4 && f) s.p4tab[f.id] = Math.max(tab, 0);
-    const col = f ? (p4 ? (tab >= 0 ? p4Room(sims[roomIdx[tab]], roomIdx[tab]) : { items: [], pages: 1, hpages: 1, total: P4.PAGES_H, mode: "room" }) : columnLayout(sims)) : { items: [], pages: 1, hpages: 1, total: p4 ? P4.PAGES_H : PM.H, mode: "room" };
+    const multi = !!(p4 && f && f.mode === "multi");
+    const col = multi ? p4Multi(f, sims) : f ? (p4 ? (tab >= 0 ? p4Room(sims[roomIdx[tab]], roomIdx[tab]) : { items: [], pages: 1, hpages: 1, total: P4.PAGES_H, mode: "room" }) : columnLayout(sims)) : { items: [], pages: 1, hpages: 1, total: p4 ? P4.PAGES_H : PM.H, mode: "room" };
     this._jump = s.pvJump; s.pvJump = false;                   // vừa thêm / di chuyển / chọn từ bảng: cuộn tới mục đó
-    this._pv = { col, sims, f, roomIdx, cur: p4 && f && tab >= 0 ? roomIdx[tab] : -1 };
+    this._pv = { col, sims, f, roomIdx, multi, cur: !multi && p4 && f && tab >= 0 ? roomIdx[tab] : -1 };
     const body = col.items.map((it) => {
+      if (it.kind === "room") return this._rmHtml(it, sims[it.ri], f.rooms[it.ri], loc);
       if (it.kind === "header")
         return p4
           ? `<div class="h p4h${loc && loc.di < 0 && loc.ri === it.ri ? " sel" : ""}" data-ri="${it.ri}" title="Bấm để sửa phòng" style="left:${it.x}px;top:${it.y}px;width:${it.w}px"><b>${esc(f.rooms[it.ri].name)}</b><i class="ln"></i><span>${f.rooms[it.ri].devices.length} thiết bị</span></div>`
@@ -1187,7 +1253,7 @@ class ScreenHubPanel extends HTMLElement {
       `<div class="rc${loc && loc.ri === ri ? (loc.di < 0 ? " on" : " has") : ""}" data-rc="${ri}">${esc(r.name)}<small>${r.devices.length}</small></div>`).join("")}
       <div class="rc add" data-act="addRoom">+ Phòng</div></div>` : "";
     const dims = p4 ? [P4.W, P4.FULL_H] : [SCR.W, SCR.H];
-    const p4tabs = p4 && f ? roomIdx.map((ri, i) => `<div class="p4t${i === tab ? " on" : ""}" data-p4t="${i}"><span>${esc(f.rooms[ri].name)}</span></div>`).join("") : "";
+    const p4tabs = multi ? `<div class="p4sum">${col.rooms.length} phòng · ${nDev} thiết bị</div>` : p4 && f ? roomIdx.map((ri, i) => `<div class="p4t${i === tab ? " on" : ""}" data-p4t="${i}"><span>${esc(f.rooms[ri].name)}</span></div>`).join("") : "";
     const p4act = floors.map((fl) => fl.rooms.reduce((n, r) => n + r.devices.filter((d) => p4Active(this._sim(d))).length, 0));
     const screen = p4
       ? `<div class="scr p4" id="scr">
@@ -1209,7 +1275,9 @@ class ScreenHubPanel extends HTMLElement {
         <span>${floors.length ? `${esc(floors[s.floor]?.name || "")} · ${s.floor + 1}/${floors.length}` : "—"}</span>
         <button class="ib" id="pvNext" title="Tầng sau" ${s.floor >= floors.length - 1 ? "disabled" : ""}>${ic("chevron-right")}</button></div>
       ${chips}
-      <div class="pvhint">${p4
+      <div class="pvhint">${multi
+        ? "Chế độ nhiều phòng 1 màn hình · kéo <b>tên phòng</b> để dời cả phòng cùng thiết bị tới chỗ trống bất kỳ (kéo sát mép trái / phải để sang trang) · kéo <b>góc dưới phải</b> của thẻ phòng để đổi cỡ · bấm thẻ để sửa thiết bị"
+        : p4
         ? "Chọn tầng ở nút phía trên bên trái · mỗi tab là một phòng, hết chỗ thì chia trang ngang (vuốt / lăn chuột / kéo sát mép) · bấm thẻ để sửa · kéo thẻ tới ô bất kỳ trong lưới 6x4 (thả lên thẻ cùng cỡ = đổi chỗ; rê lên tab phòng để chuyển phòng) · nhấp đúp thẻ để đổi icon"
         : "Mỗi phòng một trang, cuộn dọc (cuộn chuột / vuốt) để xem trang kế · vuốt ngang để đổi tầng · bấm tab tầng, tên phòng hoặc thẻ để sửa · kéo thẻ để đổi vị trí (kéo sát mép trên / dưới để sang trang) · nhấp đúp thẻ để đổi icon"}</div>`;
   }
@@ -1327,6 +1395,7 @@ class ScreenHubPanel extends HTMLElement {
       }, { passive: false });
     }
     root.querySelectorAll(".kgrip").forEach((g) => g.addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); this._ckResize(g); }));
+    root.querySelectorAll(".rgrip").forEach((g) => g.addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); this._rmResize(g); }));
     root.querySelectorAll("[data-p4t]").forEach((b) => b.addEventListener("click", () => {
       const f = this._floor; if (!f) return;
       const ri = this._pv?.roomIdx?.[+b.dataset.p4t];
@@ -1345,29 +1414,116 @@ class ScreenHubPanel extends HTMLElement {
       if (d) { s.picker = d; this._render(); }
     });
     scr.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 || e.target.closest(".sbar,.p4top,.p4dim,.p4pop,.emp,.kgrip")) return;
-      const el = e.target.closest(".dv"), hd = e.target.closest(".h"), x0 = e.clientX, y0 = e.clientY;
+      if (e.button !== 0 || e.target.closest(".sbar,.p4top,.p4dim,.p4pop,.emp,.kgrip,.rgrip")) return;
+      const el = e.target.closest(".dv"), hd = e.target.closest(".h"), rmh = e.target.closest(".rmh4"), x0 = e.clientX, y0 = e.clientY;
       let drag = null;
       this._pd = true;
       const end = () => { this._pd = false; window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); };
       const mv = (ev) => {
-        if (!drag && el && ev.pointerType !== "touch" && Math.hypot(ev.clientX - x0, ev.clientY - y0) > 6) drag = this._dragStart(el, ev);
-        if (drag) this._dragMove(drag, ev);
+        if (!drag && (rmh || (el && !this._pv?.multi)) && ev.pointerType !== "touch" && Math.hypot(ev.clientX - x0, ev.clientY - y0) > 6) drag = rmh ? this._rmDragStart(rmh, ev) : this._dragStart(el, ev);
+        if (drag) drag.rm ? this._rmDragMove(drag, ev) : this._dragMove(drag, ev);
       };
       const up = (ev) => {
         end();
         const dx = ev.clientX - x0, dy = ev.clientY - y0, ok = ev.type === "pointerup";
-        if (drag) return this._dragEnd(drag, ok);
+        if (drag) return drag.rm ? this._rmDragEnd(drag, ok) : this._dragEnd(drag, ok);
         if (!ok) return;
         if (this._model() !== "p4" && Math.abs(dx) > 40 && Math.abs(dx) > 2 * Math.abs(dy)) return this._goFloor(dx < 0 ? 1 : -1);   // vuốt ngang đổi tầng (P4: đổi tầng ở thanh bên, vuốt ngang = đổi trang phòng)
         if (Math.hypot(dx, dy) >= 6) return;
         if (el) this._pick(+el.dataset.ri, +el.dataset.di, true);
+        else if (rmh) { const r = this._floor?.rooms[+rmh.dataset.ri]; if (r) { this._select(null, r, false); this._revealInsp(); } }
         else if (hd) { const r = this._floor?.rooms[+hd.dataset.ri]; if (r) { this._select(null, r, false); this._revealInsp(); } }
         else if (s.sel || s.selRoom) this._select(null, null, false);                    // bấm nền trống = chọn lại cả tầng
       };
       window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
     });
     this._dots(); this._p4dots();
+  }
+
+  /* Thẻ phòng (chế độ nhiều phòng): tiêu đề [tên + số thiết bị] [x/y đèn] [nút tắt/bật đèn] + tay nắm đổi cỡ ở góc dưới phải; các thiết bị vẽ riêng bên trên */
+  _rmHtml(it, sims, room, loc) {
+    const lights = rmLights(sims), on = lights.filter((sm) => isOn(sm.st ? String(sm.st.state) : "")).length, sel = !!loc && loc.di < 0 && loc.ri === it.ri;
+    const hasDev = !!loc && loc.di >= 0 && loc.ri === it.ri;
+    return `<div class="rmh4${sel ? " sel" : ""}" data-ri="${it.ri}" title="Kéo để dời cả phòng" style="left:${it.x}px;top:${it.y}px;width:${it.w}px;height:${RM.HDR}px">
+      <div class="rtx"><b>${esc(room.name)}</b><span>${sims.length} thiết bị${it.over ? ` · <u>${it.over} chưa vừa</u>` : ""}</span></div>
+      ${lights.length ? `<i class="rpl${on ? " on" : ""}">${on}/${lights.length} đèn</i><i class="rbt${on ? " on" : ""}"><ha-icon icon="mdi:power" style="--mdc-icon-size:24px"></ha-icon></i>` : ""}</div>`
+      + (hasDev ? "" : `<div class="rgrip" data-ri="${it.ri}" title="Kéo để đổi cỡ thẻ phòng (${it.c}x${it.k})" style="left:${it.x + it.w - 30}px;top:${it.y + it.h - 30}px"><svg width="30" height="30" viewBox="0 0 30 30"><path d="M26 10 L10 26 M26 18 L18 26" stroke="#93A1AE" stroke-width="2.5" stroke-linecap="round" fill="none"/></svg></div>`);
+  }
+
+  /* Kéo thẻ phòng: bóng mờ gồm tiêu đề + mọi thiết bị của phòng; ô xanh/đỏ báo chỗ thả (đè phòng khác = đỏ) */
+  _rmDragStart(hd, ev) {
+    const root = this.shadowRoot, ri = +hd.dataset.ri, pv = this._pv, item = pv.col.rooms.find((r) => r.ri === ri);
+    if (!item) return null;
+    const pg = root.querySelector("#pg"), g = document.createElement("div"), els = [...pg.querySelectorAll(".rmh4,.dv")].filter((e) => +e.dataset.ri === ri);
+    g.className = "ghost rmghost"; g.style.cssText = `left:0;top:0;width:${item.w}px;height:${item.h}px`;
+    els.forEach((e) => { const c = e.cloneNode(true); c.classList.remove("sel"); c.style.left = e.offsetLeft - item.x + "px"; c.style.top = e.offsetTop - item.y + "px"; g.appendChild(c); e.classList.add("dragging"); });
+    root.appendChild(g);
+    this._drag = true;
+    const r = hd.getBoundingClientRect();
+    this._p4Guides();
+    return { rm: true, g, ri, item, ox: ev.clientX - r.left, oy: ev.clientY - r.top, vy: 0, st: 0, last: ev, t: null };
+  }
+  _rmTarget(dr, ev) {
+    const pv = this._pv, pg = this.shadowRoot.querySelector("#pg"), k = this._k || 1, it = dr.item;
+    if (!pv || !pg) return null;
+    const rc = pg.getBoundingClientRect(), px = (ev.clientX - dr.ox - rc.left) / k, py = (ev.clientY - dr.oy - rc.top) / k;
+    const pgI = Math.max(0, Math.min(pv.col.hpages, Math.floor((px + it.w / 2) / P4.INNER)));
+    const col = Math.max(0, Math.min(P4.COLS - it.c, Math.round((px - pgI * P4.INNER) / (P4.CW + P4.GAP))));
+    const y8 = Math.max(0, Math.min(Math.floor((P4.PAGES_H - it.h) / RM.Y), Math.round(py / RM.Y)));
+    const cand = { c: it.c, k: it.k, h: it.h, col, y: y8 * RM.Y };
+    const ok = rmOk(cand, pv.col.rooms.filter((r) => r.ri !== it.ri && r.page === pgI).map((r) => ({ c: r.c, h: r.h, col: r.col, y: r.y })));
+    return { page: pgI, col, y8, ok, w: it.w, h: it.h };
+  }
+  _rmDragMove(dr, ev, fromTimer) {
+    const root = this.shadowRoot, k = this._k || 1, ins = root.querySelector("#ins"), tv = root.querySelector("#tv");
+    dr.last = ev;
+    dr.g.style.transform = `translate(${ev.clientX - dr.ox}px,${ev.clientY - dr.oy}px) scale(${k})`;
+    if (!fromTimer) {
+      const tr = tv.getBoundingClientRect(), vy = ev.clientX < tr.left + 26 * k ? -1 : ev.clientX > tr.right - 26 * k ? 1 : 0;
+      if (vy !== dr.vy) { dr.vy = vy; clearInterval(dr.st); dr.st = 0; if (vy) dr.st = setInterval(() => { tv.scrollLeft += dr.vy * 16; this._rmDragMove(dr, dr.last, true); }, 30); }
+    }
+    const t = dr.t = this._rmTarget(dr, ev);
+    if (!t || !ins) return;
+    ins.className = "ins cell" + (t.ok ? "" : " bad");
+    Object.assign(ins.style, { left: t.page * P4.INNER + t.col * (P4.CW + P4.GAP) + "px", top: t.y8 * RM.Y + "px", width: t.w + "px", height: t.h + "px" });
+    ins.hidden = false;
+  }
+  _rmDragEnd(dr, commit) {
+    clearInterval(dr.st); dr.g.remove();
+    const root = this.shadowRoot;
+    root.querySelectorAll(".dragging").forEach((e) => e.classList.remove("dragging"));
+    root.querySelector("#ins")?.setAttribute("hidden", "");
+    root.querySelector("#tv")?.classList.remove("free");
+    this._drag = false;
+    const pgEl = root.querySelector("#pg");
+    if (pgEl) { pgEl.querySelectorAll(".gc").forEach((e) => e.remove()); if (this._pv?.col?.hpages) pgEl.style.width = this._pv.col.hpages * P4.INNER + "px"; }
+    const t = dr.t, f = this._pv?.f;
+    if (!commit || !t || !t.ok || !f) return;
+    this._pv.col.rooms.forEach((r) => { f.rooms[r.ri].rp = [r.page, r.col, r.y8]; });     // cố định vị trí mọi phòng để các phòng khác không bị xô lệch
+    f.rooms[dr.ri].rp = [t.page, t.col, t.y8];
+    this.s.selRoom = f.rooms[dr.ri]; this.s.sel = null; this._touch();
+  }
+
+  /* Đổi cỡ thẻ phòng bằng cách kéo góc dưới phải: chỉ nhận cỡ mới khi mọi thiết bị vẫn nằm trong thẻ và không đè phòng khác (không nhập số cột / hàng) */
+  _rmResize(grip) {
+    const ri = +grip.dataset.ri, f = this._floor, pv = this._pv, room = f?.rooms[ri], item = pv?.col.rooms.find((r) => r.ri === ri);
+    if (!room || !item) return;
+    const hd = this.shadowRoot.querySelector(`.rmh4[data-ri="${ri}"]`), org = hd.getBoundingClientRect(), sims = pv.sims[ri];
+    const others = pv.col.rooms.filter((r) => r.ri !== ri && r.page === item.page).map((r) => ({ c: r.c, h: r.h, col: r.col, y: r.y }));
+    let cur = [item.c, item.k], frozen = false;
+    this._ckBusy = true;
+    const mv = (ev) => {
+      const k = this._k || 1, x = (ev.clientX - org.left) / k, y = (ev.clientY - org.top) / k;
+      const c = Math.max(RM.CMIN, Math.min(P4.COLS - item.col, Math.round((x + P4.GAP) / (P4.CW + P4.GAP))));
+      const kk = Math.max(1, Math.min(RM.KMAX, Math.round((y - RM.HDR - RM.HG + P4.GAP) / (P4.RH + P4.GAP))));
+      if (c === cur[0] && kk === cur[1]) return;
+      if (!rmFit(sims, c, kk) || !rmOk({ c, k: kk, h: rmH(kk), col: item.col, y: item.y }, others)) return;
+      if (!frozen) { pv.col.rooms.forEach((r) => { f.rooms[r.ri].rp = [r.page, r.col, r.y8]; }); frozen = true; }
+      cur = [c, kk]; room.rc = [c, kk];
+      this._dirty(); this._renderPreview(); this._renderInsp();
+    };
+    const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); this._ckBusy = false; if (frozen) this._touch(); };
+    window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
   }
 
   /* Đổi cỡ thẻ Đồng hồ bằng cách kéo góc dưới phải: cố định vị trí các thẻ trong phòng (gp), chỉ nhận cỡ mới khi mọi thẻ vẫn nằm đúng ô của mình */
@@ -1583,18 +1739,22 @@ class ScreenHubPanel extends HTMLElement {
         <div class="sep"></div>
         <button class="wide sp-dash" data-act="addDev">${ic("plus")}<span>Thêm thiết bị vào “${esc(room.name)}”</span></button>`;
     }
+    const p4m = this._model() === "p4", multi = p4m && f.mode === "multi";
     if (room) return `${crumb}
         <div class="itag">Phòng</div>
         <div class="ih"><input data-f="roomName" value="${esc(room.name)}" maxlength="24" placeholder="Tên phòng"></div>
         <p class="ihint">${room.devices.length ? `Phòng có <b>${room.devices.length}</b> thiết bị. Bấm một thẻ trên màn hình để sửa thiết bị đó.` : "Phòng chưa có thiết bị."}</p>
         <button class="save wide" data-act="addDev">${ic("plus")}<span>Thêm thiết bị</span></button>
-        ${this._model() === "p4" && room.devices.some((d) => d.gp) ? `<button class="wide sp-dash" data-act="autoGrid">${ic("view-grid-outline")}<span>Xếp lại tự động</span></button>` : ""}
+        ${multi ? `<p class="ihint">Chế độ nhiều phòng 1 màn hình: kéo <b>tên phòng</b> trên màn hình để dời cả phòng, kéo <b>góc dưới phải</b> thẻ phòng để đổi cỡ (không cần nhập số).</p><button class="wide sp-dash" data-act="autoRooms">${ic("view-grid-outline")}<span>Xếp lại các phòng tự động</span></button>` : ""}
+        ${p4m && !multi && room.devices.some((d) => d.gp) ? `<button class="wide sp-dash" data-act="autoGrid">${ic("view-grid-outline")}<span>Xếp lại tự động</span></button>` : ""}
         <div class="btns"><button data-act="rUp" ${loc.ri === 0 ? "disabled" : ""}>${ic("arrow-up")}<span>Lên</span></button>
           <button data-act="rDown" ${loc.ri === f.rooms.length - 1 ? "disabled" : ""}>${ic("arrow-down")}<span>Xuống</span></button>
           <button class="del" data-act="delRoom">${ic("delete-outline")}<span>Xóa</span></button></div>`;
     return `${crumb}
         <div class="itag">Tầng</div>
         <div class="ih"><input data-f="floorName" value="${esc(f.name)}" maxlength="24" placeholder="Tên tầng"></div>
+        ${p4m ? fld("Kiểu hiển thị tầng", sel("floorMode", [["tab", "Từng phòng · mỗi phòng 1 tab"], ["multi", "Tổng quan · nhiều phòng 1 màn hình"]], multi ? "multi" : "tab")) : ""}
+        ${multi ? `<button class="wide sp-dash" data-act="autoRooms">${ic("view-grid-outline")}<span>Xếp lại các phòng tự động</span></button>` : ""}
         <p class="ihint">${f.rooms.length ? `Tầng có <b>${f.rooms.length}</b> phòng.` : "Tầng chưa có phòng."} Bấm <b>tên phòng</b> hoặc chip phòng dưới màn hình để sửa phòng, bấm <b>thẻ</b> để sửa thiết bị.</p>
         <button class="save wide" data-act="addRoom">${ic("plus")}<span>Thêm phòng</span></button>
         <div class="btns"><button data-act="fUp" ${s.floor === 0 ? "disabled" : ""}>${ic("chevron-left")}<span>Trái</span></button>
@@ -1620,6 +1780,7 @@ class ScreenHubPanel extends HTMLElement {
         L.floors.splice(s.floor, 1); s.floor = Math.max(0, s.floor - 1); s.sel = s.selRoom = null; this._touch(); } return;
       case "fUp": if (mv(L.floors, s.floor, -1)) { s.floor--; this._touch(); } return;
       case "fDown": if (mv(L.floors, s.floor, 1)) { s.floor++; this._touch(); } return;
+      case "autoRooms": f.rooms.forEach((r2) => { delete r2.rc; delete r2.rp; }); s.pvJump = true; this._touch(); return;
       case "autoGrid": if (room) { room.devices.forEach((d) => { delete d.gp; }); s.pvJump = true; this._touch(); } return;
       case "delRoom": if (room && confirm(`Xóa phòng "${room.name}"?`)) { f.rooms.splice(loc.ri, 1); s.sel = s.selRoom = null; this._touch(); } return;
       case "rUp": if (room && mv(f.rooms, loc.ri, -1)) { s.pvJump = true; this._touch(); } return;
@@ -1657,6 +1818,7 @@ class ScreenHubPanel extends HTMLElement {
       this._dirty(); if (!commit) this._renderPreview();
     };
     if (k === "floorName") return text(f, "name", true);
+    if (k === "floorMode") { if (!commit) return; f.mode = t.value === "multi" ? "multi" : "tab"; s.pvJump = true; this._touch(); return; }
     if (k === "roomName" && room) return text(room, "name", true);
     if (k === "devName" && dev) return text(dev, "name", false);
     if (!commit || !dev) return;                              // các ô chọn chỉ xử lý khi đã chọn xong
