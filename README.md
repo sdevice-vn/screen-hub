@@ -5,7 +5,7 @@
 
 A central control touchscreen for Home Assistant. Pair the screen with Home Assistant, then design its pages from the Home Assistant app: floors, rooms, devices and icons.
 
-[![Floor 1](https://raw.githubusercontent.com/sdevice-vn/screen-hub/main/docs/floor1.png)](https://raw.githubusercontent.com/sdevice-vn/screen-hub/main/docs/floor1.png)
+[![Floor 1](https://raw.githubusercontent.com/sdevice-vn/screen-hub/main/docs/floor1.png)](https://raw.githubusercontent.com/sdevice-vn/screen-hub/main/docs/floor1.png) [![Climate](https://raw.githubusercontent.com/sdevice-vn/screen-hub/main/docs/climate.png)](https://raw.githubusercontent.com/sdevice-vn/screen-hub/main/docs/climate.png) [![Cover](https://raw.githubusercontent.com/sdevice-vn/screen-hub/main/docs/cover.png)](https://raw.githubusercontent.com/sdevice-vn/screen-hub/main/docs/cover.png)
 
 *(Images are renders of the UI from a simulator.)*
 
