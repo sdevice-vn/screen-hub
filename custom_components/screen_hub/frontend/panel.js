@@ -310,7 +310,7 @@ const modelOf = (title, ver) => (/p4/i.test(String(ver || "")) || /(^|[^a-z0-9])
 const ckSize = (d) => { const z = Array.isArray(d.cz) ? d.cz : [1, 1]; return [Math.max(1, Math.min(6, Math.trunc(+z[0]) || 1)), Math.max(1, Math.min(4, Math.trunc(+z[1]) || 1))]; };   // mặc định 1x1
 const p4Dim = (sm) => sm.type === "clock" ? ckSize(sm.d) : sm.full ? [2, 2] : [Math.max(1, Math.min(P4.COLS, Math.trunc(sm.span / 2))), 1];
 
-const p4Fit = (sm, C, R) => { const d = p4Dim(sm); return [Math.min(d[0], C), sm.type === "clock" ? Math.min(d[1], R) : d[1]]; };   // khung nhỏ (thẻ phòng): chỉ đồng hồ tự co cho vừa, thẻ 2x2 thì phòng phải đủ chỗ
+const p4Fit = (sm, C, R) => { const d = p4Dim(sm); return [sm.full && sm.type !== "clock" ? d[0] : Math.min(d[0], C), sm.type === "clock" ? Math.min(d[1], R) : d[1]]; };   // khung nhỏ (thẻ phòng): chỉ đồng hồ tự co cho vừa, thẻ 2x2 không bao giờ co: phòng có thẻ 2x2 tối thiểu 2 cột x 2 hàng, không thu nhỏ hơn được
 /* pack_devices(): (1) thẻ có vị trí tự chọn gp=[trang,hàng,cột] vào đúng ô nếu còn trống và nằm trong lưới 6x4,
    (2) các thẻ còn lại (chưa đặt / ô bị trùng) tự xếp vào ô trống đầu tiên theo thứ tự, hết chỗ thì sang trang mới, (3) bỏ các trang trống.
    Phải giống hệt pack_devices() trong sh_ui.cpp */
