@@ -104,11 +104,25 @@ DEVICE_SCHEMA = vol.Schema({
     vol.Optional("mp"): vol.All([vol.All(int, vol.Range(min=0, max=15))], vol.Length(min=2, max=2)),   # P4 chế độ nhiều phòng: ô [hàng, cột] bên trong thẻ phòng
     vol.Optional("gp"): vol.All([vol.All(int, vol.Range(min=0, max=63))], vol.Length(min=3, max=3)),   # P4: vị trí thẻ tự chọn [trang, hàng, cột] trên lưới 6x4                              # light / fan / media_player: thẻ mini 2x2 (chỉ màn hình P4 hiểu)
 })
+def _room_sensors(v: dict) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for k in ("t", "h", "p"):
+        eid = str(v.get(k) or "").strip().lower()
+        if not eid:
+            continue
+        if "." not in eid or eid.split(".", 1)[0] not in ("sensor", "input_number", "number"):
+            raise vol.Invalid(f"cảm biến không hợp lệ: {eid}")
+        out[k] = eid
+    return out
+
+
 ROOM_SCHEMA = vol.Schema({
     vol.Required("id"): str,
     vol.Required("name"): _name,
     vol.Optional("devices", default=list): vol.All([DEVICE_SCHEMA], vol.Length(max=MAX_DEVICES_PER_ROOM)),
     # P4 chế độ "multi": cỡ thẻ phòng [cột 2..6, hàng 1..3] và vị trí [trang, cột, y/8px]; thiếu = tự tính / tự xếp
+    # P4: viên cảm biến ở tiêu đề khay phòng - 3 ô cố định (t = nhiệt độ, h = độ ẩm, p = công suất), mỗi ô một entity; rỗng = không hiện
+    vol.Optional("hs", default=dict): vol.All(dict, lambda v: _room_sensors(v)),
     vol.Optional("rc"): vol.All([int], vol.Length(min=2, max=2), lambda v: [max(1, min(6, v[0])), max(1, min(3, v[1]))]),
     vol.Optional("rp"): vol.All([vol.All(int, vol.Range(min=0, max=255))], vol.Length(min=3, max=3)),   # [trang, x/8px, y/8px]
 })
@@ -162,6 +176,8 @@ def entity_ids(layout: dict[str, Any]) -> list[str]:
         for r in f["rooms"]:
             for d in r["devices"]:
                 seen[d["entity_id"]] = None
+            for eid in (r.get("hs") or {}).values():
+                seen[eid] = None
     return list(seen)
 
 
@@ -170,6 +186,8 @@ def watch_ids(layout: dict[str, Any]) -> list[str]:
     seen: dict[str, None] = {}
     for f in layout["floors"]:
         for r in f["rooms"]:
+            for eid in (r.get("hs") or {}).values():
+                seen[eid] = None
             for d in r["devices"]:
                 if d["entity_id"].split(".", 1)[0] == SOLAR_DOMAIN:
                     for eid in (d.get("sensors") or {}).values():
@@ -248,6 +266,8 @@ def build_device_layout(layout: dict[str, Any], icons: list[dict[str, Any]],
                     dev["gp"] = list(d["gp"])                   # màn hình S3 bỏ qua; P4 đặt thẻ đúng ô [trang, hàng, cột]
                 devs.append(dev)
             room_out = {"n": r["name"], "d": devs}
+            if r.get("hs"):
+                room_out["hs"] = dict(r["hs"])                  # P4: cảm biến tiêu đề khay {t,h,p}; S3 bỏ qua
             if r.get("rc"):
                 room_out["rc"] = list(r["rc"])
             if r.get("rp"):

@@ -3,6 +3,7 @@ const SUPPORTED = ["switch","light","fan","input_boolean","automation","lock","c
                    "scene","script","button","sensor","binary_sensor","climate","weather","media_player"];
 const COVER_STYLES = [["roller", "Cửa cuốn"], ["curtain_both", "Rèm 2 bên"],
                       ["curtain_left", "Rèm 1 bên (đặt bên trái)"], ["curtain_right", "Rèm 1 bên (đặt bên phải)"]];
+const HS_ROLES = [["t", "Nhiệt độ", "thermometer"], ["h", "Độ ẩm", "water-percent"], ["p", "Công suất", "flash"]];
 const SENSOR_DOMAINS = ["sensor", "binary_sensor"];
 const SOLAR_STYLES = [["compact", "Thu nhỏ"], ["full", "Toàn màn hình"]];
 const CARD_SIZES = SOLAR_STYLES;     // máy lạnh / rèm: Thu nhỏ (chạm để mở lớp phủ) hoặc Toàn màn hình
@@ -315,7 +316,7 @@ const p4W = (w) => !Number.isFinite(w) ? "--" : Math.abs(w) >= 1000 ? p4Num(w / 
 const p4K = (k) => Number.isFinite(k) ? p4Num(k, 1) + " kWh" : "--";
 
 /* ô thiết bị đơn giản (cảm biến số được gộp lên đầu khay như viên thuốc) */
-const p4Listed = (sm) => !(sm.type === "sensor" && Number.isFinite(fnum(sm.st?.state)));
+const p4Listed = () => true;   // mọi thiết bị (kể cả cảm biến số) đều là thẻ trong khay
 const p4Span = (sm) => ["climate", "cover", "media", "weather", "solar", "energy", "clock"].includes(sm.type) ? 2 : 1;
 
 /* Thông tin tóm tắt của thiết bị: dòng phụ cho ô trong khay */
@@ -406,7 +407,7 @@ function p4Sheet(ctx) {
   const { room, ri, devs, H, v, f } = ctx;
   const listed = [], nums = [];
   devs.forEach((sm, di) => (p4Listed(sm) ? listed : nums).push({ sm, di }));
-  const sens = nums.slice(0, 1)[0], lights = devs.filter(p4IsLight), lon = lights.filter(p4On).length;
+  const hsKeys = ["t", "h", "p"].filter((k) => room.hs?.[k]), hsSt = hsKeys.map((k) => H.states[room.hs[k]]).filter((st) => st && st.state !== "unavailable" && st.state !== "unknown"), lights = devs.filter(p4IsLight), lon = lights.filter(p4On).length;
   const occ = []; let html = "", maxR = 0;
   const fits = (r, c, w) => c + w <= P4N.cols && [...Array(w).keys()].every((k) => !occ[r * P4N.cols + c + k]);
   listed.forEach(({ sm, di }) => {
@@ -418,7 +419,9 @@ function p4Sheet(ctx) {
         done = true; break; }
       if (done) break; }
   });
-  const sp = sens ? `<div class="pill sm">${p4I((sens.sm.icon || "mdi:thermometer").replace("mdi:", ""), 22)}<span>${esc(sensorText(sens.sm.st))}</span></div>` : "";
+  const hsIc = { t: "thermometer", h: "water-percent", p: "flash" }[hsKeys[0]];
+  const sp = hsKeys.length ? `<div class="pill sm" data-act="hsOpen" data-ri="${ri}" title="Bấm để chọn cảm biến hiển thị ở đây">${p4I(hsIc, 22)}<span>${hsSt.length ? hsSt.map((st) => esc(sensorText(st))).join(" · ") : "N/A"}</span></div>`
+    : `<div class="pill sm add" data-act="hsOpen" data-ri="${ri}" title="Chỉ hiện trong bản xem trước — trên màn hình thật viên này ẩn cho tới khi chọn cảm biến">${p4I("plus", 22)}<span>Cảm biến</span></div>`;
   const pw = lights.length ? `<div class="pill sm btn">${p4I("power", 22)}<span>${lon ? "Tắt đèn phòng" : "Bật đèn phòng"}</span></div>` : "";
   return `<div class="shd" data-n="close"></div><div class="psheet"><b class="ttl">${esc(room.name)}</b><div class="hr">${sp}${pw}<div class="rb sm" data-n="close">${p4I("close", 24)}</div></div>
     <div class="tgrid" style="height:${(maxR + 1) * (P4N.rowH + P4N.gap)}px">${html}</div></div>`;
@@ -549,7 +552,7 @@ class ScreenHubPanel extends HTMLElement {
   async _boot() {
     const root = this.attachShadow({ mode: "open" });
     this.s = { entries: [], entry: null, layout: { floors: [] }, floor: 0, icons: [], dirty: false,
-               picker: null, solarCfg: null, energyCfg: null, energyAll: false, msg: "",
+               picker: null, hsCfg: null, solarCfg: null, energyCfg: null, energyAll: false, msg: "",
                addTo: null, addQ: "", pvScroll: 0, pvFloor: -1, pvJump: false, sel: null, selRoom: null };
     this._iconSet = new Set();
     /* Sự kiện uỷ quyền: nút có data-act, ô nhập có data-f; giữ nguyên sau mỗi lần dựng lại giao diện */
@@ -558,7 +561,7 @@ class ScreenHubPanel extends HTMLElement {
     root.addEventListener("change", (e) => this._onField(e, true));
     root.addEventListener("keydown", (e) => {
       const s = this.s;
-      if (e.key === "Escape" && (s.picker || s.solarCfg || s.energyCfg || s.addTo)) { s.picker = s.solarCfg = s.energyCfg = s.addTo = null; this._render(); }
+      if (e.key === "Escape" && (s.picker || s.hsCfg || s.solarCfg || s.energyCfg || s.addTo)) { s.picker = s.hsCfg = s.solarCfg = s.energyCfg = s.addTo = null; this._render(); }
     });
     this.s.icons = await this._hass.callWS({ type: "screen_hub/icons" });
     this._iconSet = new Set(this.s.icons.map((i) => i.name));
@@ -1005,6 +1008,8 @@ class ScreenHubPanel extends HTMLElement {
       .fld{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--secondary-text-color)}
       .fld select{font-size:14px;color:var(--primary-text-color)}
       .fld .cfg{height:var(--ctl);justify-content:flex-start}
+      .hsrow{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center}.hsrow .cfg{height:auto;min-height:var(--ctl);padding:8px 12px;text-align:left;justify-content:flex-start;gap:12px}.hsrow .cfg small{display:block;opacity:.6}.hsrow:not(:has(.del)) .cfg{grid-column:1/-1}
+      .scr.p4 .pill.add{border:2px dashed rgba(255,255,255,.35);background:transparent;color:rgba(255,255,255,.6);cursor:pointer}
       .btns{display:flex;gap:8px}
       .btns button{flex:1 1 0;min-width:0;padding:0 8px}
       .wide{width:100%}
@@ -1048,6 +1053,7 @@ class ScreenHubPanel extends HTMLElement {
     ${s.msg ? `<div class="toast ${/^(Lỗi|Chọn)/.test(s.msg) ? "err" : ""}">${esc(s.msg)}</div>` : ""}
     ${s.addTo ? this._addHtml() : ""}
     ${s.picker ? this._pickerHtml() : ""}
+    ${s.hsCfg ? this._hsHtml() : ""}
     ${s.solarCfg ? this._solarHtml() : ""}
     ${s.energyCfg ? this._energyHtml() : ""}`;
     const root = this.shadowRoot;
@@ -1520,6 +1526,7 @@ class ScreenHubPanel extends HTMLElement {
         <div class="itag">Phòng</div>
         <div class="ih"><input data-f="roomName" value="${esc(room.name)}" maxlength="24" placeholder="Tên phòng"></div>
         <p class="ihint">${room.devices.length ? `Phòng có <b>${room.devices.length}</b> thiết bị. Bấm một thẻ trên màn hình để sửa thiết bị đó.` : "Phòng chưa có thiết bị."}</p>
+        ${this._model() === "p4" ? `<div class="fld"><span>Cảm biến ở tiêu đề khay</span><button class="cfg" data-act="hsOpen" data-ri="${loc.ri}">${ic("cog-outline")}<span>${["t", "h", "p"].filter((k) => room.hs?.[k]).length ? "Đã chọn " + ["t", "h", "p"].filter((k) => room.hs?.[k]).length + "/3" : "Chưa chọn"}</span></button></div>` : ""}
         <button class="save wide" data-act="addDev">${ic("plus")}<span>Thêm thiết bị</span></button>
         <div class="btns"><button data-act="rUp" ${loc.ri === 0 ? "disabled" : ""}>${ic("arrow-up")}<span>Lên</span></button>
           <button data-act="rDown" ${loc.ri === f.rooms.length - 1 ? "disabled" : ""}>${ic("arrow-down")}<span>Xuống</span></button>
@@ -1556,6 +1563,7 @@ class ScreenHubPanel extends HTMLElement {
         s.sel = s.selRoom = null; this._touch(); } return;
       case "rUp": if (room && mv(f.rooms, loc.ri, -1)) { s.pvJump = true; this._touch(); } return;
       case "rDown": if (room && mv(f.rooms, loc.ri, 1)) { s.pvJump = true; this._touch(); } return;
+      case "hsOpen": { const r = f?.rooms[+el.dataset.ri]; if (r) { s.hsCfg = { room: r, role: null, all: false }; this._render(); } return; }
       case "dPrev": if (dev && mv(room.devices, loc.di, -1)) { s.pvJump = true; this._touch(); } return;
       case "dNext": if (dev && mv(room.devices, loc.di, 1)) { s.pvJump = true; this._touch(); } return;
       case "delDev": if (dev) { room.devices.splice(loc.di, 1); s.sel = null; s.selRoom = room; this._touch(); } return;
@@ -1697,6 +1705,35 @@ class ScreenHubPanel extends HTMLElement {
       </div></div></div>`;
   }
 
+  /* P4: 3 ô cảm biến ở tiêu đề khay phòng (nhiệt độ / độ ẩm / công suất). Bước 1: chọn ô; bước 2: chọn thực thể */
+  _hsHtml() {
+    const c = this.s.hsCfg, r = c.room, hs = r.hs || {}, role = c.role;
+    const head = (t, back) => `<div class="shead">${back ? `<button class="ib" id="hsBack" title="Quay lại">${ic("arrow-left")}</button>` : ""}<b>${t}</b><span style="flex:1"></span><button class="ib" id="hsClose" title="Đóng">${ic("close")}</button></div>`;
+    if (!role) return `<div class="modal" id="hsModal"><div class="sheet" style="max-width:460px">${head(`Cảm biến — ${esc(r.name)}`)}
+      <div class="sbody"><div class="shint">Chọn cảm biến hiển thị ở góc phải tiêu đề khay phòng. Ô nào để trống thì không hiện; cả 3 ô trống thì viên này ẩn trên màn hình thật.</div>
+        ${HS_ROLES.map(([k, label, icn]) => { const e = hs[k], st = e && this._hass.states[e];
+          return `<div class="hsrow"><button class="cfg" data-hsrole="${k}">${ic(icn)}<span><b>${label}</b><small>${e ? esc(this._stateName(e)) + (st ? " · " + esc(sensorText(st)) : " · không tìm thấy") : "Chưa chọn"}</small></span></button>
+            ${e ? `<button class="ib del" data-hsclear="${k}" title="Bỏ chọn">${ic("close")}</button>` : ""}</div>`; }).join("")}
+      </div></div></div>`;
+    const lab = HS_ROLES.find((x) => x[0] === role)[1];
+    return `<div class="modal" id="hsModal"><div class="sheet">${head(`Chọn thực thể — ${lab}`, true)}
+      <div class="sbody"><div class="addRow"><input id="hsQ" style="flex:1 1 200px" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Gõ tên hoặc entity_id…">
+        <button id="hsAll">${c.all ? "Chỉ gợi ý phù hợp" : "Hiện tất cả cảm biến"}</button></div>
+        <div class="sugg" id="hsSugg">${this._hsSuggHtml("")}</div></div></div></div>`;
+  }
+
+  _hsSuggHtml(q) {
+    const c = this.s.hsCfg, toks = fold(q || "").split(/\s+/).filter(Boolean), dcs = { t: ["temperature"], h: ["humidity"], p: ["power", "apparent_power", "energy"] }[c.role];
+    const us = { t: ["°C", "°F", "K"], h: ["%"], p: ["W", "kW", "mW", "VA", "kVA"] }[c.role];
+    const list = Object.keys(this._hass.states).filter((e) => /^(sensor|input_number|number)\./.test(e))
+      .filter((e) => { const a = this._hass.states[e].attributes || {}; return c.all || dcs.includes(a.device_class) || us.includes(a.unit_of_measurement); })
+      .map((e) => { const name = this._stateName(e); return { eid: e, name, key: fold(name + " " + e) }; })
+      .filter((o) => toks.every((t) => o.key.includes(t))).sort((a, b) => a.name.localeCompare(b.name, "vi"));
+    return list.length ? list.slice(0, 40).map((o) => { const st = this._hass.states[o.eid];
+      return `<div class="opt" data-eid="${esc(o.eid)}"><span class="oname">${esc(o.name)}</span><span class="oeid">${esc(o.eid)} · ${esc(st.state)} ${esc(st.attributes.unit_of_measurement || "")}</span></div>`; }).join("")
+      : `<div class="none">Không có cảm biến phù hợp${c.all ? "" : " (nhấn \"Hiện tất cả cảm biến\")"}</div>`;
+  }
+
   _pickerHtml() {
     const cats = {};
     this.s.icons.forEach((i) => (cats[i.cat] ||= []).push(i));
@@ -1731,6 +1768,19 @@ class ScreenHubPanel extends HTMLElement {
       q("#addModal").addEventListener("click", (e) => { if (e.target.id === "addModal") { this.s.addTo = null; this._render(); } });
     }
 
+    const closeHs = () => { this.s.hsCfg = null; this._render(); };
+    q("#hsClose")?.addEventListener("click", closeHs);
+    q("#hsModal")?.addEventListener("click", (e) => { if (e.target.id === "hsModal") closeHs(); });
+    q("#hsBack")?.addEventListener("click", () => { this.s.hsCfg.role = null; this._render(); });
+    all("[data-hsrole]").forEach((b) => b.addEventListener("click", () => { this.s.hsCfg.role = b.dataset.hsrole; this.s.hsCfg.all = false; this._render(); }));
+    all("[data-hsclear]").forEach((b) => b.addEventListener("click", () => { const r = this.s.hsCfg.room; delete r.hs[b.dataset.hsclear]; if (!Object.keys(r.hs).length) delete r.hs; this._touch(); }));
+    const hq = q("#hsQ"), hsg = q("#hsSugg");
+    if (hq) {
+      hq.addEventListener("input", () => { hsg.innerHTML = this._hsSuggHtml(hq.value); });
+      q("#hsAll").addEventListener("click", () => { this.s.hsCfg.all = !this.s.hsCfg.all; this._render(); });
+      hsg.addEventListener("click", (e) => { const o = e.target.closest(".opt"); if (!o) return; const c = this.s.hsCfg;
+        (c.room.hs ||= {})[c.role] = o.dataset.eid; c.role = null; this._touch(); });
+    }
     const closeSolar = () => { this.s.solarCfg = null; this._render(); };
     q("#closeSolar")?.addEventListener("click", closeSolar);
     q("#solarModal")?.addEventListener("click", (e) => { if (e.target.id === "solarModal") closeSolar(); });
