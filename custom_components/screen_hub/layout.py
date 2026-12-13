@@ -289,7 +289,7 @@ def build_device_messages(layout: dict[str, Any], icons: list[dict[str, Any]],
     for fi, f in enumerate(compact):
         for r in f["r"]:
             msg = {"type": "room", "rev": rev, "fi": fi, "n": r["n"], "d": r["d"]}
-            for key in ("rc", "rp"):
+            for key in ("rc", "rp", "hs"):
                 if key in r:
                     msg[key] = r[key]
             msgs.append(msg)
