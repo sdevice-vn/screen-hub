@@ -44,8 +44,8 @@ const DEFAULT_ICON = {
   script: "mdi:play", button: "mdi:gesture-tap-button", input_button: "mdi:gesture-tap-button", automation: "mdi:robot", sensor: "mdi:thermometer", binary_sensor: "mdi:eye", climate: "mdi:thermostat",
   media_player: "mdi:speaker", input_boolean: "mdi:toggle-switch", weather: "mdi:weather-cloudy",
   solar: "mdi:solar-power", energy: "mdi:meter-electric" };
-const TOGGLE_DOMAINS = ["switch", "light", "fan", "input_boolean", "lock"];
-const ACTION_DOMAINS = ["scene", "script", "button", "input_button", "automation"];
+const TOGGLE_DOMAINS = ["switch", "light", "fan", "input_boolean", "automation", "lock"];
+const ACTION_DOMAINS = ["scene", "script", "button", "input_button"];
 const TOGGLE_TXT = { on: "Bật", off: "Tắt", open: "Mở", closed: "Đóng", opening: "Đang mở", closing: "Đang đóng", locked: "Khóa", unlocked: "Mở khóa" };
 const HVAC_VI = { off: "Tắt", cool: "Làm lạnh", heat: "Sưởi", dry: "Hút ẩm", fan_only: "Quạt", auto: "Tự động", heat_cool: "Tự động" };
 const HVAC_ICON = { off: "power", cool: "snowflake", heat: "fire", dry: "water-percent", fan_only: "fan", auto: "autorenew", heat_cool: "autorenew" };

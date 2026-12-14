@@ -21,9 +21,9 @@ MAX_DEVICES_TOTAL = 200
 MAX_NAME_LEN = 24
 
 # domain -> kiểu tile trên màn hình
-TOGGLE_DOMAINS = {"switch", "light", "fan", "input_boolean", "lock"}
+TOGGLE_DOMAINS = {"switch", "light", "fan", "input_boolean", "automation", "lock"}
 COVER_DOMAIN = "cover"
-ACTION_DOMAINS = {"scene", "script", "button", "input_button", "automation"}   # chạm = chạy / nhấn / kích hoạt
+ACTION_DOMAINS = {"scene", "script", "button", "input_button"}   # chạm = chạy / nhấn / kích hoạt
 SENSOR_DOMAINS = {"sensor", "binary_sensor"}
 WEATHER_DOMAIN = "weather"           # thẻ thời tiết: thu nhỏ (chạm để mở) hoặc toàn màn hình
 WEATHER_STYLES = ("compact", "full")

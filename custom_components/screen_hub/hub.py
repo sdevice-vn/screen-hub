@@ -373,8 +373,7 @@ class ScreenHub:
                 service = ("homeassistant", "toggle")
         elif action == "press":
             service = {"scene": ("scene", "turn_on"), "script": ("script", "turn_on"),
-                       "button": ("button", "press"), "input_button": ("input_button", "press"),
-                       "automation": ("automation", "trigger")}.get(domain)
+                       "button": ("button", "press"), "input_button": ("input_button", "press")}.get(domain)
         if service is None:
             _LOGGER.debug("Bỏ qua lệnh %s cho %s", action, entity_id)
             return
