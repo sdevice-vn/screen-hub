@@ -21,9 +21,9 @@ MAX_DEVICES_TOTAL = 200
 MAX_NAME_LEN = 24
 
 # domain -> kiểu tile trên màn hình
-TOGGLE_DOMAINS = {"switch", "light", "fan", "input_boolean", "automation", "lock"}
+TOGGLE_DOMAINS = {"switch", "light", "fan", "input_boolean", "lock"}
 COVER_DOMAIN = "cover"
-ACTION_DOMAINS = {"scene", "script", "button"}
+ACTION_DOMAINS = {"scene", "script", "button", "input_button", "automation"}   # chạm = chạy / nhấn / kích hoạt
 SENSOR_DOMAINS = {"sensor", "binary_sensor"}
 WEATHER_DOMAIN = "weather"           # thẻ thời tiết: thu nhỏ (chạm để mở) hoặc toàn màn hình
 WEATHER_STYLES = ("compact", "full")
@@ -49,10 +49,10 @@ SUPPORTED_DOMAINS = TOGGLE_DOMAINS | ACTION_DOMAINS | SENSOR_DOMAINS | {WEATHER_
 DEFAULT_ICON = {
     "light": "mdi:lightbulb", "switch": "mdi:toggle-switch", "fan": "mdi:fan",
     "cover": "mdi:blinds", "lock": "mdi:lock", "scene": "mdi:play",
-    "script": "mdi:play", "button": "mdi:gesture-tap-button",
+    "script": "mdi:play", "button": "mdi:gesture-tap-button", "input_button": "mdi:gesture-tap-button", "automation": "mdi:robot",
     "sensor": "mdi:thermometer", "binary_sensor": "mdi:eye",
     "climate": "mdi:thermostat", "media_player": "mdi:speaker", "input_boolean": "mdi:toggle-switch",
-    "automation": "mdi:cog", "weather": "mdi:weather-cloudy", "solar": "mdi:solar-power", "energy": "mdi:meter-electric", "clock": "mdi:clock-outline",
+    "weather": "mdi:weather-cloudy", "solar": "mdi:solar-power", "energy": "mdi:meter-electric", "clock": "mdi:clock-outline",
 }
 
 # Kiểu hiển thị của entity cover trên màn hình

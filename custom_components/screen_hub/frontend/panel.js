@@ -1,6 +1,6 @@
 /* Panel cấu hình Screen Hub: thao tác trực tiếp trên màn hình mô phỏng. Không cần build, chỉ JS thuần. */
 const SUPPORTED = ["switch","light","fan","input_boolean","automation","lock","cover",
-                   "scene","script","button","sensor","binary_sensor","climate","weather","media_player"];
+                   "scene","script","button","input_button","sensor","binary_sensor","climate","weather","media_player"];
 const COVER_STYLES = [["roller", "Cửa cuốn"], ["curtain_both", "Rèm 2 bên"],
                       ["curtain_left", "Rèm 1 bên (đặt bên trái)"], ["curtain_right", "Rèm 1 bên (đặt bên phải)"]];
 const HS_ROLES = [["t", "Nhiệt độ", "thermometer"], ["h", "Độ ẩm", "water-percent"], ["p", "Công suất", "flash"]];
@@ -41,11 +41,11 @@ const SC = { bg: "#10151A", bar: "#1A2027", off: "#252D36", on: "#FFB300", senso
              txt: "#E8EEF4", dim: "#93A1AE", onTxt: "#1B1B1B", accent: "#3D8BFD" };
 const DEFAULT_ICON = {
   light: "mdi:lightbulb", switch: "mdi:toggle-switch", fan: "mdi:fan", cover: "mdi:blinds", lock: "mdi:lock", scene: "mdi:play",
-  script: "mdi:play", button: "mdi:gesture-tap-button", sensor: "mdi:thermometer", binary_sensor: "mdi:eye", climate: "mdi:thermostat",
-  media_player: "mdi:speaker", input_boolean: "mdi:toggle-switch", automation: "mdi:cog", weather: "mdi:weather-cloudy",
+  script: "mdi:play", button: "mdi:gesture-tap-button", input_button: "mdi:gesture-tap-button", automation: "mdi:robot", sensor: "mdi:thermometer", binary_sensor: "mdi:eye", climate: "mdi:thermostat",
+  media_player: "mdi:speaker", input_boolean: "mdi:toggle-switch", weather: "mdi:weather-cloudy",
   solar: "mdi:solar-power", energy: "mdi:meter-electric" };
-const TOGGLE_DOMAINS = ["switch", "light", "fan", "input_boolean", "automation", "lock"];
-const ACTION_DOMAINS = ["scene", "script", "button"];
+const TOGGLE_DOMAINS = ["switch", "light", "fan", "input_boolean", "lock"];
+const ACTION_DOMAINS = ["scene", "script", "button", "input_button", "automation"];
 const TOGGLE_TXT = { on: "Bật", off: "Tắt", open: "Mở", closed: "Đóng", opening: "Đang mở", closing: "Đang đóng", locked: "Khóa", unlocked: "Mở khóa" };
 const HVAC_VI = { off: "Tắt", cool: "Làm lạnh", heat: "Sưởi", dry: "Hút ẩm", fan_only: "Quạt", auto: "Tự động", heat_cool: "Tự động" };
 const HVAC_ICON = { off: "power", cool: "snowflake", heat: "fire", dry: "water-percent", fan_only: "fan", auto: "autorenew", heat_cool: "autorenew" };
@@ -333,7 +333,7 @@ function p4Sub(sm, H) {
     case "weather": { const w = WX[s] || WX.cloudy; return `${w[2]}`; }
     case "solar": { const t = solarTotal(H, sm.d); return Number.isFinite(t) ? p4W(t) : "--"; }
     case "energy": return "Điện năng";
-    case "action": return "Chạm để chạy";
+    case "action": { const e = sm.d?.entity_id || ""; return e.startsWith("scene.") ? "Chạm để kích hoạt" : /^(input_)?button\./.test(e) ? "Chạm để nhấn" : "Chạm để chạy"; }
     default: return sensorText(st);
   }
 }
