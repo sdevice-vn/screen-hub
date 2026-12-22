@@ -4,12 +4,15 @@ from __future__ import annotations
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
-from .layout import async_get_icons
+from .layout import async_get_icons, validate_layout
 
 
 def async_register(hass: HomeAssistant) -> None:
+    websocket_api.async_register_command(hass, ws_dash_get)
+    websocket_api.async_register_command(hass, ws_dash_set)
     websocket_api.async_register_command(hass, ws_list)
     websocket_api.async_register_command(hass, ws_home)
     websocket_api.async_register_command(hass, ws_get)
@@ -99,3 +102,29 @@ async def ws_sync(hass, connection, msg):
         except Exception as err:  # noqa: BLE001 - một màn hình lỗi không chặn các màn còn lại
             failed.append({"entry_id": eid, "error": str(err)})
     connection.send_result(msg["id"], {"rev": src.rev, "synced": synced, "failed": failed})
+
+
+def _dash_store(hass) -> Store:
+    """Bố cục riêng của dashboard "Điều khiển nhà"."""
+    return Store(hass, 1, f"{DOMAIN}.dashboard")
+
+
+@websocket_api.websocket_command({vol.Required("type"): "screen_hub/dash/get"})
+@websocket_api.async_response
+async def ws_dash_get(hass, connection, msg):
+    data = await _dash_store(hass).async_load()
+    connection.send_result(msg["id"], {"layout": (data or {}).get("layout")})
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "screen_hub/dash/set", vol.Required("layout"): dict})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_dash_set(hass, connection, msg):
+    try:
+        layout = validate_layout(msg["layout"])
+    except vol.Invalid as err:
+        connection.send_error(msg["id"], "invalid_layout", str(err))
+        return
+    await _dash_store(hass).async_save({"layout": layout})
+    connection.send_result(msg["id"], {"layout": layout})

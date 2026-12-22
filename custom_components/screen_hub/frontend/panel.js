@@ -606,6 +606,17 @@ class ScreenHubPanel extends HTMLElement {
     s.syncing = false; this._render();
   }
 
+  async _pull() {
+    try {
+      const { layout } = await this._hass.callWS({ type: "screen_hub/dash/get" });
+      if (!layout) { this.s.msg = "Lỗi: dashboard Điều khiển nhà chưa có cấu hình được lưu"; return this._render(); }
+      if (!confirm("Thay toàn bộ tầng, phòng, thiết bị của màn hình này bằng cấu hình từ Điều khiển nhà?")) return;
+      Object.assign(this.s, { layout, floor: 0, sel: null, selRoom: null, p4v: null, pvFloor: -1, pvFloor0: undefined });
+      this._touch();
+      this.s.msg = "Đã nhận cấu hình. Kiểm tra rồi bấm Lưu."; this._render();
+    } catch (e) { this.s.msg = "Lỗi: " + (e.message || e.code); this._render(); }
+  }
+
   _touch() { this.s.dirty = true; this.s.msg = ""; this._render(); }
   /* Gõ chữ: chỉ đánh dấu "chưa lưu" và vẽ lại màn hình, không dựng lại bảng thuộc tính (để khỏi mất con trỏ) */
   _dirty() { this.s.dirty = true; this.s.msg = ""; this.shadowRoot.querySelector("#save")?.removeAttribute("disabled"); }
@@ -1036,6 +1047,7 @@ class ScreenHubPanel extends HTMLElement {
         <select id="entry">${s.entries.map((e) => `<option value="${e.entry_id}" ${e.entry_id === s.entry ? "selected" : ""}>${esc(e.title)}</option>`).join("")}</select>
         <span class="sp"></span>
         ${s.entries.length > 1 ? `<button id="sync" ${s.syncing ? "disabled" : ""} title="Chép bố cục màn hình này sang tất cả màn hình khác. Không bấm thì mỗi màn hình dùng bố cục riêng.">⇄ Đồng bộ</button>` : ""}
+        <button id="pull" title="Nhận tầng, phòng, thiết bị từ dashboard Điều khiển nhà">⇩ Nhận từ Điều khiển nhà</button>
         <button class="save" id="save" title="Lưu &amp; gửi xuống màn hình" ${s.dirty ? "" : "disabled"}>Lưu</button>
       </div>
     </div>
@@ -1741,6 +1753,7 @@ class ScreenHubPanel extends HTMLElement {
     q("#entry")?.addEventListener("change", async (e) => { await this._load(e.target.value); this._render(); });
     q("#save")?.addEventListener("click", () => this._save());
     q("#sync")?.addEventListener("click", () => this._sync());
+    q("#pull")?.addEventListener("click", () => this._pull());
 
     /* hộp thoại thêm thiết bị */
     const aq = q("#addQ"), al = q("#addList");
