@@ -267,7 +267,7 @@ def build_device_layout(layout: dict[str, Any], icons: list[dict[str, Any]],
                 devs.append(dev)
             room_out = {"n": r["name"], "d": devs}
             if r.get("hs"):
-                room_out["hs"] = dict(r["hs"])                  # P4: cảm biến tiêu đề khay {t,h,p}; S3 bỏ qua
+                room_out["hs"] = dict(r["hs"])                  # cảm biến tiêu đề khay {t,h,p}: cả màn hình P4 (7″) và S3 (4″) đều hiển thị
             if r.get("rc"):
                 room_out["rc"] = list(r["rc"])
             if r.get("rp"):

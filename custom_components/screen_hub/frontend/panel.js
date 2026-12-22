@@ -289,8 +289,7 @@ function miniHtml(sm, w, h, H) {
 
 const hhmm = () => { const d = new Date(); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
 
-/* Nhận diện kiểu màn hình theo tên thiết bị khi thêm vào HA: "Screen Hub P4" -> P4 1024x600; "Màn hình HA 4inch" (hoặc tên khác) -> 4 inch 480x320 */
-const modelOf = (title, ver) => (/p4/i.test(String(ver || "")) || /(^|[^a-z0-9])p4([^a-z0-9]|$)/i.test(String(title || ""))) ? "p4" : "s3";
+/* Cả hai màn hình (ESP32-P4 7″ 1024x600 và ES3C40P 4″ 480x320) dùng CHUNG một giao diện "Plum & Cream": bản xem trước và bố cục đồng bộ, không còn kiểu riêng cho 4 inch */
 
 /* ================= MÀN HÌNH ESP32-P4 1024x600 - giao diện "Plum & Cream" (firmware Screen Hub HA: sh_ui.cpp / sh_mini.cpp / sh_detail.cpp) =================
    Bản xem trước chỉ-đọc theo trạng thái thật của HA: Trang chủ (thẻ Tầng khi có >= 2 tầng, thẻ Phòng khi chỉ có 1 tầng) -> bấm phòng mở khay thiết bị (lưới 5 cột)
@@ -577,8 +576,7 @@ class ScreenHubPanel extends HTMLElement {
 
   async _load(entry_id) {
     const r = await this._hass.callWS({ type: "screen_hub/get", entry_id });
-    this.s.entry = entry_id; this.s.layout = r.layout; this.s.modelOv = "";
-    try { this.s.modelOv = localStorage.getItem("screen_hub_model_" + entry_id) || ""; } catch (e) { /* bỏ qua */ }
+    this.s.entry = entry_id; this.s.layout = r.layout;
     this.s.pvFloor = -1; this.s.pvFloor0 = undefined; this.s.p4v = null; this.s.floor = 0; this.s.dirty = false; this.s.sel = this.s.selRoom = null;
     this.s.layout.floors.forEach((f) => { f.rooms ||= []; f.rooms.forEach((r2) => r2.devices ||= []); });
   }
@@ -654,7 +652,6 @@ class ScreenHubPanel extends HTMLElement {
       .top{position:sticky;top:0;z-index:3;margin:0 -16px;padding:8px 16px;background:var(--primary-background-color)}
       .tb{display:flex;gap:10px;align-items:center}
       .tb select{flex:1 1 auto;max-width:340px;font-weight:500}
-      .tb select#model{flex:0 1 auto;max-width:300px;font-weight:400}
       .tb .sp{flex:1}
       button,input,select{font:inherit;font-size:14px;color:inherit}
       button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:var(--ctl);padding:0 14px;
@@ -1037,10 +1034,6 @@ class ScreenHubPanel extends HTMLElement {
     <div class="top">
       <div class="tb">
         <select id="entry">${s.entries.map((e) => `<option value="${e.entry_id}" ${e.entry_id === s.entry ? "selected" : ""}>${esc(e.title)}</option>`).join("")}</select>
-        <select id="model" title="Kiểu màn hình mô phỏng (mặc định tự nhận theo tên thiết bị)">
-          <option value="auto" ${!s.modelOv ? "selected" : ""}>Tự nhận diện (${this._model() === "p4" ? "P4 1024×600" : "4 inch 480×320"})</option>
-          <option value="s3" ${s.modelOv === "s3" ? "selected" : ""}>Màn hình HA 4inch · 480×320</option>
-          <option value="p4" ${s.modelOv === "p4" ? "selected" : ""}>Screen Hub P4 · 1024×600</option></select>
         <span class="sp"></span>
         ${s.entries.length > 1 ? `<button id="sync" ${s.syncing ? "disabled" : ""} title="Chép bố cục màn hình này sang tất cả màn hình khác. Không bấm thì mỗi màn hình dùng bố cục riêng.">⇄ Đồng bộ</button>` : ""}
         <button class="save" id="save" title="Lưu &amp; gửi xuống màn hình" ${s.dirty ? "" : "disabled"}>Lưu</button>
@@ -1091,12 +1084,8 @@ class ScreenHubPanel extends HTMLElement {
       ${icon}${state}<span class="tn${two ? " two" : ""}" style="color:${L.nameC};bottom:${two ? 4 : 6}px">${esc(sm.name)}</span></div>`;
   }
 
-  /* Kiểu màn hình đang mô phỏng: "p4" (1024x600) hoặc "s3" (4 inch 480x320). Ưu tiên lựa chọn thủ công, sau đó tên thiết bị trên HA */
-  _model() {
-    const s = this.s, e = s.entries.find((x) => x.entry_id === s.entry);
-    if (s.modelOv === "p4" || s.modelOv === "s3") return s.modelOv;
-    return e ? modelOf(e.title, e.ver) : "s3";
-  }
+  /* Giao diện duy nhất cho mọi loại màn hình (7″ và 4″): luôn dùng bản vẽ "Plum & Cream" (p4). Firmware 4 inch co giao diện này về 480x320 (3 thẻ / trang, khay thiết bị 3 cột). */
+  _model() { return "p4"; }
 
   _pvHtml() {
     if (!this._iconSet || !this._iconSet.size) return "";
@@ -1164,7 +1153,7 @@ class ScreenHubPanel extends HTMLElement {
     void nDev;
     const screen = `<div class="scr p4" id="scr">${p4Screen({ floors, fi, sims, allSims, H, v, link, sel })}</div>`;
     return `
-      <div class="pvh"><b>Màn hình mô phỏng</b><span class="chip">ESP32-P4 · 1024×600</span>
+      <div class="pvh"><b>Màn hình mô phỏng</b><span class="chip">Giao diện chung · 7″ 1024×600 / 4″ 480×320</span>
         ${s.dirty ? `<span class="chip warn" title="Màn hình thật chỉ đổi sau khi bấm Lưu">Chưa lưu</span>` : `<span class="chip ok">Đã đồng bộ</span>`}</div>
       <div class="pvbody" id="pvbody" style="--sw:${1024};--sh:${600}"><div class="bezel p4b"><div class="scrbox">${screen}</div></div></div>
       <div class="pvnav"><button class="ib" id="pvPrev" title="Tầng trước" ${s.floor <= 0 ? "disabled" : ""}>${ic("chevron-left")}</button>
@@ -1750,11 +1739,6 @@ class ScreenHubPanel extends HTMLElement {
     const all = (sel) => [...this.shadowRoot.querySelectorAll(sel)];
 
     q("#entry")?.addEventListener("change", async (e) => { await this._load(e.target.value); this._render(); });
-    q("#model")?.addEventListener("change", (e) => {
-      const v = e.target.value, s = this.s;
-      s.modelOv = v === "auto" ? "" : v; s.pvFloor = -1; s.sel = s.selRoom = null;
-      try { localStorage.setItem("screen_hub_model_" + s.entry, s.modelOv); } catch (err) { /* trình duyệt chặn lưu trữ: chỉ áp dụng trong phiên này */ }
-      this._render(); });
     q("#save")?.addEventListener("click", () => this._save());
     q("#sync")?.addEventListener("click", () => this._sync());
 
