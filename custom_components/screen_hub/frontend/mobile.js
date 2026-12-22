@@ -7,7 +7,20 @@ const ic = (n) => `<ha-icon icon="${esc(n)}"></ha-icon>`;
 const DEF = { light: "lightbulb", switch: "power-socket", fan: "fan", lock: "lock", cover: "curtains", climate: "air-conditioner", media_player: "speaker", scene: "palette", script: "play", sensor: "gauge", binary_sensor: "eye", weather: "weather-partly-cloudy", solar: "solar-power", energy: "meter-electric" };
 const MODE = { off: "Tắt", cool: "Lạnh", heat: "Sưởi", dry: "Hút ẩm", fan_only: "Quạt", auto: "Tự động", heat_cool: "Tự động" };
 const WX = { sunny: "Nắng", cloudy: "Nhiều mây", partlycloudy: "Ít mây", rainy: "Mưa", pouring: "Mưa to", "clear-night": "Trời quang", fog: "Sương mù", lightning: "Dông", "lightning-rainy": "Mưa dông", windy: "Gió" };
-const SOLAR = { pv1_power: "PV1", pv2_power: "PV2", battery_soc: "Pin", grid_import_power: "Lưới", load_power: "Tải" };
+/* [role, nhãn ngắn trên thẻ, nhãn trong bảng chọn cảm biến]. Role phải khớp ROLES trong solar.py. */
+const SOLAR = [
+  ...[1, 2, 3].flatMap((i) => [[`pv${i}_voltage`, `Áp PV${i}`, `Điện áp PV${i}`], [`pv${i}_current`, `Dòng PV${i}`, `Dòng điện PV${i}`], [`pv${i}_power`, `PV${i}`, `Công suất PV${i}`]]),
+  ["battery_voltage", "Áp pin", "Điện áp pin"], ["battery_soc", "Pin", "Phần trăm pin"],
+  ["battery_charge_power", "Sạc", "Công suất sạc"], ["battery_discharge_power", "Xả", "Công suất xả"],
+  ["battery_charge_today", "Sạc hôm nay", "Sạc hôm nay"], ["battery_discharge_today", "Xả hôm nay", "Xả hôm nay"],
+  ["grid_voltage", "Áp lưới", "Điện áp lưới"], ["grid_import_power", "Lấy lưới", "Công suất lấy lưới"], ["grid_export_power", "Đẩy lưới", "Công suất đẩy lưới"],
+  ["grid_import_today", "Lấy lưới hôm nay", "Lấy lưới hôm nay"], ["grid_export_today", "Phát lưới hôm nay", "Phát lưới hôm nay"],
+  ["load_power", "Tải", "Công suất tải"], ["load_today", "Tải hôm nay", "Tải hôm nay"],
+  ["backup_power", "Backup", "Công suất cổng backup"], ["backup_voltage", "Áp backup", "Điện áp cổng backup"],
+  ["inverter_temp", "Nhiệt độ", "Nhiệt độ inverter"], ["yield_today", "PV hôm nay", "Sản lượng PV hôm nay"],
+];
+const fold = (t) => String(t).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+const num = (v) => String(Math.round(v * 100) / 100);
 
 class ScreenHubHome extends HTMLElement {
   set hass(h) {
@@ -72,27 +85,70 @@ class ScreenHubHome extends HTMLElement {
       ${!this.err && !rooms.length ? `<p class="empty">Chưa có thiết bị. Mở menu ⋮ để chỉnh sửa hoặc lấy cấu hình từ màn hình HA.</p>` : ""}`;
     if (html === this._last) return;
     this._last = html;
-    this.shadowRoot.querySelector("main").innerHTML = html;
+    const main = this.shadowRoot.querySelector("main"), x = main.querySelector("nav")?.scrollLeft || 0;
+    main.innerHTML = html;
+    const nav = main.querySelector("nav");
+    if (nav) nav.scrollLeft = x;
+  }
+  _val(e) {
+    const x = this._st(e);
+    if (!x || BAD.includes(x.state)) return "--";
+    const v = x.state !== "" && Number.isFinite(+x.state) ? num(+x.state) : x.state;
+    return `${v} ${x.attributes.unit_of_measurement || ""}`;
+  }
+  /* Điện năng theo ngày lấy từ thống kê dài hạn của Recorder, tải lại sau mỗi 5 phút */
+  _stats(sensor) {
+    this.stats ||= {};
+    const c = (this.stats[sensor] ||= { at: 0 });
+    if (!c.busy && Date.now() - c.at > 300000) {
+      c.busy = true;
+      const now = new Date();
+      this._h.callWS({ type: "recorder/statistics_during_period", start_time: new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString(),
+        statistic_ids: [sensor], period: "day", types: ["change"], units: { energy: "kWh" } })
+        .then((r) => { c.rows = r[sensor] || []; c.err = false; })
+        .catch(() => { c.err = true; })
+        .finally(() => { c.busy = false; c.at = Date.now(); this._render(); });
+    }
+    return c;
+  }
+  _chart(sensor) {
+    const c = this._stats(sensor);
+    if (!c.rows?.length) return `<p class="note">${c.err ? "Không tải được số liệu" : c.rows ? "Cảm biến chưa có số liệu thống kê" : "Đang tải…"} (hiện tại: ${esc(this._val(sensor))})</p>`;
+    const now = new Date(), month = now.getMonth(), days = Array(now.getDate()).fill(0);
+    let prev = null;
+    for (const r of c.rows) {
+      const t = new Date(r.start), v = Math.max(0, r.change || 0);
+      if (t.getMonth() !== month) prev = (prev || 0) + v;
+      else if (t.getDate() <= days.length) days[t.getDate() - 1] = v;
+    }
+    const max = Math.max(...days, 0.001), kpi = (l, v) => `<div><dt>${l}</dt><dd>${v == null ? "--" : num(v) + " kWh"}</dd></div>`;
+    return `<dl>${kpi("Hôm nay", days[days.length - 1])}${kpi("Tháng này", days.reduce((a, v) => a + v, 0))}${kpi("Tháng trước", prev)}</dl>
+      <div class="chart">${days.map((v, i) => `<i title="Ngày ${i + 1}: ${num(v)} kWh" style="height:${Math.round((v / max) * 100)}%"></i>`).join("")}</div>
+      <div class="axis"><span>1/${month + 1}</span><span>${days.length}/${month + 1}</span></div>`;
   }
   _roomInfo(room) {
     return ["t", "h", "p"].map((k) => this._st(room.hs?.[k])).filter((s) => s && !BAD.includes(s.state))
       .map((s) => esc(`${s.state} ${s.attributes.unit_of_measurement || ""}`)).join("&ensp;");
   }
-  _tile(d) {
+  _tile(d, edit) {
     const id = d.entity_id, dom = id.split(".")[0];
-    if (dom === "clock") return "";
-    const virtual = dom === "solar" || dom === "energy";
+    if (dom === "clock" && !edit) return "";
     const st = this._st(id), a = st?.attributes || {}, s = st?.state;
     const name = d.name || a.friendly_name || id;
     const icon = d.icon || a.icon || "mdi:" + (DEF[dom] || "toggle-switch");
     const head = (sub) => `<span class="ico">${ic(icon)}</span><span class="tx"><b>${esc(name)}</b><em>${esc(sub)}</em></span>`;
-    const box = (cls, inner, attr = "") => `<div class="tile ${cls}" data-id="${esc(id)}" ${attr}>${inner}</div>`;
+    /* chế độ sửa: cùng lớp CSS (cùng kích thước), bỏ thao tác điều khiển, thêm nút sửa đè ở góc */
+    const box = (cls, inner, attr = "") => edit
+      ? `<div class="tile card ${cls}" data-r="${edit.ri}" data-d="${edit.di}">${inner}${edit.tools}</div>`
+      : `<div class="tile ${cls}" data-id="${esc(id)}" ${attr}>${inner}</div>`;
+    if (dom === "clock") return box("", `<div class="row"><span class="ico">${ic("mdi:clock-outline")}</span><span class="tx"><b>${esc(d.name || "Đồng hồ")}</b></span></div>`);
     const btn = (act, i, label, on) => `<button class="${on ? "on" : ""}" data-a="${act}" aria-label="${label}">${ic("mdi:" + i)}</button>`;
-    const val = (e) => { const x = this._st(e); return x && !BAD.includes(x.state) ? `${x.state} ${x.attributes.unit_of_measurement || ""}` : "--"; };
-    if (virtual) {
-      const rows = dom === "solar" ? Object.entries(d.sensors || {}).map(([k, e]) => [SOLAR[k] || k.replace(/_/g, " "), e]) : [["Tổng điện đã dùng", d.energy_sensor]];
-      return box("wide", `<div class="row">${head("")}</div><dl>${rows.map(([k, e]) => `<div><dt>${esc(k)}</dt><dd>${esc(val(e))}</dd></div>`).join("")}</dl>`);
+    if (dom === "solar") {
+      const sen = d.sensors || {};
+      const rows = SOLAR.filter(([k]) => sen[k]).map(([k, l]) => `<div><dt>${esc(l)}</dt><dd>${esc(this._val(sen[k]))}</dd></div>`).join("");
+      return box("wide", `<div class="row">${head(rows ? "" : "Chưa chọn cảm biến")}</div><dl>${rows}</dl>`);
     }
+    if (dom === "energy") return box("wide", `<div class="row">${head(d.energy_sensor ? "" : "Chưa chọn cảm biến")}</div>${d.energy_sensor ? this._chart(d.energy_sensor) : ""}`);
     if (!st || (BAD.includes(s) && !["scene", "button", "input_button"].includes(dom))) return box("na", `<div class="row">${head("Mất kết nối")}</div>`);
     if (dom === "climate") {
       const t = a.temperature;
@@ -132,6 +188,7 @@ class ScreenHubHome extends HTMLElement {
     if (this._swiped) { this._swiped = false; return; }
     if (!el) { if (e.target.matches(".shade")) this._close(); return; }
     if (el.dataset.a !== "menu" && this._editor(el)) return;
+    if (this.edit && !["menu", "floor", "reload"].includes(el.dataset.a)) return;
     const act = el.dataset.a, id = el.closest("[data-id]")?.dataset.id;
     if (act === "menu") return this.dispatchEvent(new CustomEvent("hass-toggle-menu", { bubbles: true, composed: true }));
     if (act === "reload") return this._load();
@@ -207,9 +264,8 @@ class ScreenHubHome extends HTMLElement {
 }
 Object.assign(ScreenHubHome.prototype, {
   _card(d, ri, di, b) {
-    const dom = d.entity_id.split(".")[0], a = this._st(d.entity_id)?.attributes || {};
-    return `<div class="tile card" data-r="${ri}" data-d="${di}"><div class="tools"><span class="ib" data-grip aria-label="Kéo để di chuyển">${ic("mdi:drag")}</span>${b("dev", "pencil", "Sửa")}${b("del", "close", "Xóa")}</div>
-      <span class="ico">${ic(d.icon || a.icon || "mdi:" + (DEF[dom] || "toggle-switch"))}</span><b>${esc(d.name || a.friendly_name || d.entity_id)}</b></div>`;
+    const tools = `<div class="tools"><span class="ib" data-grip aria-label="Kéo để di chuyển">${ic("mdi:drag")}</span>${b("dev", "pencil", "Sửa")}${b("del", "close", "Xóa")}</div>`;
+    return this._tile(d, { ri, di, tools });
   },
   _open(html) { this.shadowRoot.querySelector("#dlg").innerHTML = `<div class="shade"><div class="box" role="dialog">${html}</div></div>`; },
   _close() { this.shadowRoot.querySelector("#dlg").innerHTML = ""; this.ok = null; },
@@ -222,7 +278,32 @@ Object.assign(ScreenHubHome.prototype, {
       const v = this.shadowRoot.querySelector(".f").value.trim(); if (v) done(v);
     });
   },
+  /* cấu hình thẻ Inverter / Biểu đồ ĐNTT: sửa trên bản nháp, "Đồng ý" mới ghi vào thẻ */
+  _config(dev) { this.cfg = { dev, name: dev.name || "", sensors: { ...(dev.sensors || {}) }, energy: dev.energy_sensor || "" }; this._form(); },
+  _form() {
+    const c = this.cfg, solar = c.dev.entity_id.startsWith("solar.");
+    const row = (role, label, e) => `<div class="pickrow"><button class="mi2" data-a="role" data-v="${role}"><b>${label}</b><em>${esc(e ? this._st(e)?.attributes.friendly_name || e : "Chưa chọn")}</em></button>${e ? `<button class="ib" data-a="clear" data-v="${role}" aria-label="Bỏ chọn ${label}">${ic("mdi:close")}</button>` : ""}</div>`;
+    const y = this.shadowRoot.querySelector(".box")?.scrollTop || 0;
+    this._ask(solar ? "Cảm biến Inverter" : "Biểu đồ ĐNTT", `<input class="f" data-name maxlength="24" placeholder="Tên thẻ" value="${esc(c.name)}">
+      ${solar ? SOLAR.map(([k, , l]) => row(k, l, c.sensors[k])).join("") : row("energy", "Cảm biến điện năng cộng dồn", c.energy)}`, () => {
+      c.dev.name = c.name.trim();
+      if (solar) c.dev.sensors = c.sensors; else c.dev.energy_sensor = c.energy;
+    });
+    this.shadowRoot.querySelector("[data-name]").oninput = (e) => { c.name = e.target.value; };
+    this.shadowRoot.querySelector(".box").scrollTop = y;
+  },
+  _sensorList(q = "") {
+    const energy = this.role === "energy", toks = fold(q).split(/\s+/).filter(Boolean);
+    const found = Object.values(this._h.states)
+      .filter((s) => (energy ? /^sensor\./ : /^(sensor|number|input_number)\./).test(s.entity_id))
+      .filter((s) => !energy || s.attributes.device_class === "energy" || ["Wh", "kWh", "MWh", "GWh"].includes(s.attributes.unit_of_measurement))
+      .filter((s) => toks.every((t) => fold(`${s.entity_id} ${s.attributes.friendly_name}`).includes(t))).slice(0, 60);
+    this.shadowRoot.querySelector(".list").innerHTML = found
+      .map((s) => `<button data-a="sensor" data-e="${esc(s.entity_id)}"><b>${esc(s.attributes.friendly_name || s.entity_id)}</b><em>${esc(s.entity_id)} · ${esc(this._val(s.entity_id))}</em></button>`).join("")
+      || `<p class="note">Không có cảm biến phù hợp</p>`;
+  },
   _list(q = "") {
+    if (this.role) return this._sensorList(q);
     q = q.toLowerCase();
     const ok = /^(light|switch|fan|input_boolean|automation|lock|cover|climate|media_player|scene|script|button|input_button|sensor|binary_sensor|weather)\./;
     this.shadowRoot.querySelector(".list").innerHTML = Object.values(this._h.states)
@@ -235,7 +316,20 @@ Object.assign(ScreenHubHome.prototype, {
     const done = () => { this._last = ""; this._render(); };
     const acts = {
       more: () => this._open(`<button class="mi" data-a="edit">${ic("mdi:pencil")} Chỉnh sửa</button><button class="mi" data-a="import">${ic("mdi:monitor-arrow-down")} Lấy cấu hình từ màn hình HA</button>`),
-      x: () => this._close(),
+      x: () => { this.role = null; this._close(); },
+      role: () => {
+        this.role = el.dataset.v;
+        this._open(`<h3>Chọn cảm biến</h3><input class="f" data-q placeholder="Tìm theo tên hoặc entity"><div class="list"></div><div class="bar end"><button data-a="back">Quay lại</button></div>`);
+        this._list();
+      },
+      back: () => { this.role = null; this._form(); },
+      sensor: () => {
+        if (this.role === "energy") this.cfg.energy = el.dataset.e; else this.cfg.sensors[this.role] = el.dataset.e;
+        this.role = null; this._form();
+      },
+      clear: () => { if (el.dataset.v === "energy") this.cfg.energy = ""; else delete this.cfg.sensors[el.dataset.v]; this._form(); },
+      newsolar: () => this._addVirtual({ entity_id: "solar." + uid(), name: "Hệ thống NLMT", icon: "mdi:solar-power", sensors: {} }),
+      newenergy: () => this._addVirtual({ entity_id: "energy." + uid(), name: "Biểu đồ ĐNTT", icon: "mdi:meter-electric", energy_sensor: "" }),
       ok: () => { this.ok?.(); this._close(); done(); },
       edit: () => { this._close(); this.bak = copy(this.layout); this.edit = true; done(); },
       cancel: () => { this.layout = this.bak; this.edit = false; done(); },
@@ -254,11 +348,12 @@ Object.assign(ScreenHubHome.prototype, {
       renroom: () => this._name("Đổi tên phòng", room.name, (v) => { room.name = v; }),
       delroom: () => { if (confirm(`Xóa phòng "${room.name}"?`)) { rooms.splice(ri, 1); done(); } },
       upr: () => { if (ri) { [rooms[ri - 1], rooms[ri]] = [room, rooms[ri - 1]]; delete room.rp; delete rooms[ri].rp; done(); } },
-      add: () => { this.target = room; this._open(`<h3>Thêm thiết bị</h3><input class="f" data-q placeholder="Tìm theo tên hoặc entity"><div class="list"></div><div class="bar end"><button data-a="x">Đóng</button></div>`); this._list(); },
+      add: () => { this.role = null; this.target = room; this._open(`<h3>Thêm thiết bị</h3><div class="bar"><button data-a="newsolar">+ Inverter (NLMT)</button><button data-a="newenergy">+ Biểu đồ ĐNTT</button></div><input class="f" data-q placeholder="Tìm theo tên hoặc entity"><div class="list"></div><div class="bar end"><button data-a="x">Đóng</button></div>`); this._list(); },
       pick: () => { this.target.devices.push({ entity_id: el.dataset.e }); el.remove(); done(); this._toast("Đã thêm"); },
       del: () => { room.devices.splice(+card.dataset.d, 1); done(); },
       dev: async () => {
         const d = room.devices[+card.dataset.d];
+        if (/^(solar|energy)\./.test(d.entity_id)) return this._config(d);
         this.icons ||= await this._h.callWS({ type: "screen_hub/icons" });
         this.pick = d.icon || "";
         const list = this.icons.icons || this.icons;
@@ -270,6 +365,7 @@ Object.assign(ScreenHubHome.prototype, {
     if (!acts[a]) return false;
     acts[a](); return true;
   },
+  _addVirtual(dev) { this.target.devices.push(dev); this._last = ""; this._render(); this._config(dev); },
   _drop(g) {
     g.card.style.cssText = "";
     const t = g.to; if (!t) return;
@@ -299,7 +395,9 @@ button:focus-visible,.tap:focus-visible{outline:3px solid #2f7de1}
 header{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:12px;margin:0 -14px;padding:calc(10px + env(safe-area-inset-top)) 10px 10px;min-height:48px;background:var(--app-header-background-color,#1c1c1c);color:var(--app-header-text-color,#e1e1e1);border-bottom:1px solid var(--divider-color,#333)}
 .title{flex:1;font-size:21px}.ib{background:transparent;display:inline-grid;place-items:center}.save{background:#2f7de1;color:#fff;padding:0 18px}
 .bar{display:flex;flex-wrap:wrap;gap:8px}.bar button{padding:0 12px}.end{justify-content:flex-end;margin-top:14px}
-.card{display:flex;flex-direction:column;gap:6px}.tools{display:flex;justify-content:space-between}[data-grip]{touch-action:none;cursor:grab;min-width:44px;min-height:44px}
+.card>:not(.tools){pointer-events:none}.tools{position:absolute;top:4px;right:4px;display:flex;z-index:2}
+.tools .ib{display:inline-grid;place-items:center;min-width:36px;min-height:40px;padding:0;background:var(--card-background-color,#fff);border-radius:0}
+.tools .ib:first-child{border-radius:12px 0 0 12px}.tools .ib:last-child{border-radius:0 12px 12px 0}[data-grip]{touch-action:none;cursor:grab}
 .over{outline:2px dashed #2f7de1}.add{border:2px dashed var(--divider-color,#aab);background:transparent;min-height:96px}
 .shade{position:fixed;inset:0;z-index:4;background:#0008;display:grid;place-items:center;padding:16px}.box{width:min(100%,420px);max-height:85vh;overflow:auto;box-sizing:border-box;padding:16px;border-radius:20px;background:var(--card-background-color,#fff)}
 .box h3{margin:0 0 12px}.f{width:100%;box-sizing:border-box;min-height:44px;font:inherit;padding:0 12px;border-radius:12px;border:1px solid var(--divider-color,#ccc);background:var(--primary-background-color,#fff);color:inherit}
@@ -309,7 +407,7 @@ header{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:12px;
 .sum{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin:14px 2px}
 h1{font-size:28px;margin:0;letter-spacing:-.02em}.off{padding:0 16px}.arm{outline:2px solid #db4437}
 nav{display:flex;gap:6px;overflow-x:auto;position:sticky;top:calc(69px + env(safe-area-inset-top));z-index:2;padding:8px 0;background:var(--primary-background-color,#eef1f4)}
-nav button{padding:0 18px;white-space:nowrap}nav .on{background:var(--primary-text-color,#17232e);color:var(--primary-background-color,#fff)}
+nav button{flex:0 0 auto;padding:0 18px;white-space:nowrap}nav .on{background:var(--primary-text-color,#17232e);color:var(--primary-background-color,#fff)}
 h2{display:flex;justify-content:space-between;gap:8px;font-size:17px;margin:22px 2px 10px}h2 small{font-weight:400;opacity:.7}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .tile{position:relative;overflow:hidden;background:var(--card-background-color,#fff);border-radius:20px;padding:14px;border:1px solid var(--divider-color,#e0e4e8);box-shadow:0 2px 8px #0000000f;min-width:0}
@@ -326,6 +424,9 @@ strong{font-size:24px;min-width:48px;text-align:center}
 .cool{box-shadow:inset 4px 0 #2f7de1}button.on{background:#2f7de1;color:#fff}
 input[type=range]{width:100%;height:36px;margin-top:8px;accent-color:#2f7de1}
 dl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0 0}dt{font-size:12px;opacity:.7}dd{margin:0;font-weight:600}
-.empty{text-align:center;padding:32px 12px}
+.empty{text-align:center;padding:32px 12px}.note{font-size:13px;opacity:.7;margin:10px 0 0}
+.chart{display:flex;align-items:flex-end;gap:2px;height:90px;margin-top:12px}.chart i{flex:1;min-height:2px;background:#2f7de1;border-radius:3px 3px 0 0}
+.axis{display:flex;justify-content:space-between;font-size:11px;opacity:.6;margin-top:4px}
+.pickrow{display:flex;gap:6px;margin-top:8px}.mi2{flex:1;min-width:0;text-align:left;padding:6px 12px;background:var(--secondary-background-color,#e8ecf0)}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));background:#17232e;color:#fff;padding:12px;border-radius:12px;text-align:center;opacity:0;pointer-events:none;z-index:5}.toast.show{opacity:1}`;
 customElements.define("screen-hub-home", ScreenHubHome);
