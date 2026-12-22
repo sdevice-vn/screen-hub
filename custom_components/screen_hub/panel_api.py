@@ -11,10 +11,20 @@ from .layout import async_get_icons
 
 def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_list)
+    websocket_api.async_register_command(hass, ws_home)
     websocket_api.async_register_command(hass, ws_get)
     websocket_api.async_register_command(hass, ws_set)
     websocket_api.async_register_command(hass, ws_icons)
     websocket_api.async_register_command(hass, ws_sync)
+
+
+@websocket_api.websocket_command({vol.Required("type"): "screen_hub/home"})
+@websocket_api.async_response
+async def ws_home(hass, connection, msg):
+    """Bố cục (chỉ đọc) cho dashboard điện thoại; không cần quyền quản trị."""
+    connection.send_result(msg["id"], [
+        {"entry_id": eid, "title": h.entry.title, "layout": h.layout}
+        for eid, h in hass.data.get(DOMAIN, {}).items()])
 
 
 def _hub(hass, connection, msg):

@@ -28,6 +28,10 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         hass, webcomponent_name="screen-hub-panel", frontend_url_path=PANEL_URL,
         module_url=f"{STATIC_URL}/panel.js?v={version}", sidebar_title="Màn hình HA",
         sidebar_icon="mdi:monitor-dashboard", require_admin=True)
+    await panel_custom.async_register_panel(
+        hass, webcomponent_name="screen-hub-home", frontend_url_path=f"{PANEL_URL}-home",
+        module_url=f"{STATIC_URL}/mobile.js?v={version}", sidebar_title="Điều khiển nhà",
+        sidebar_icon="mdi:home-lightning-bolt", require_admin=False)
     return True
 
 
