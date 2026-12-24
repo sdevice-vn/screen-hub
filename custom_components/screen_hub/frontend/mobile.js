@@ -132,7 +132,7 @@ class ScreenHubHome extends HTMLElement {
     return `<div class="top-bar"><button class="round" data-a="menu" aria-label="Mở menu">${ic("mdi:menu")}</button><span class="sp"></span>
         ${st && !BAD.includes(st.state) ? `<span class="pill">${ic("mdi:weather-partly-cloudy")}${Math.round(st.attributes.temperature)}°</span>` : ""}
         ${pv != null ? `<span class="pill">${ic("mdi:flash")}${watt(pv)}</span>` : ""}
-        ${this._h.user?.is_admin ? `<button class="round" data-a="more" aria-label="Tùy chọn">${ic("mdi:cog")}</button>` : ""}</div>
+        <button class="round" data-a="more" aria-label="Tùy chọn">${ic("mdi:cog")}</button></div>
       <p class="date">${day}, ${now.getDate()} tháng ${now.getMonth() + 1}</p>
       <p class="clock">${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}</p>
       <p class="status">${lit ? `<b>${lit} đèn</b> đang bật trong nhà` : "Tất cả đèn đã tắt"}</p>
@@ -643,7 +643,8 @@ Object.assign(ScreenHubHome.prototype, {
     const card = el.closest(".card"), ri = +(card || el).dataset.r, room = rooms[ri];
     const done = () => { this._last = ""; this._render(); };
     const acts = {
-      more: () => this._open(`<button class="mi" data-a="edit">${ic("mdi:pencil")} Chỉnh sửa</button><button class="mi" data-a="import">${ic("mdi:monitor-arrow-down")} Lấy cấu hình từ màn hình HA</button>`),
+      more: () => this._open(`${this._h.user?.is_admin ? `<button class="mi" data-a="edit">${ic("mdi:pencil")} Chỉnh sửa</button><button class="mi" data-a="import">${ic("mdi:monitor-arrow-down")} Lấy cấu hình từ màn hình HA</button>` : ""}${this._defRow()}`),
+      defdash: () => this._toggleDefault(el),
       x: () => { this.role = null; this._close(); },
       role: () => {
         this.role = el.dataset.v;
@@ -1405,5 +1406,45 @@ CSS += `
 .list .grp-head[aria-expanded=true]{background:var(--ink);color:var(--cream)}.list .grp-head:disabled{opacity:.5}
 .grp-body{padding-left:10px}.list .grp-item{display:flex;align-items:center;justify-content:space-between;gap:8px}.grp-item span{min-width:0;overflow-wrap:anywhere}.grp-item b,.grp-item em{display:block}.list .grp-item.sel{background:var(--amber);color:var(--ink)}
 .list .grp-add{text-align:center;background:var(--ink);color:var(--cream);font-weight:600;min-height:48px}.list .grp-add:disabled{opacity:.4}
+`;
+/* ===== Dashboard mặc định: mở app là vào ngay "Điều khiển nhà" ===== */
+const HOME_PATH = "screen-hub-home";
+const legacyDefault = () => { try { return JSON.parse(localStorage.getItem("defaultPanel")); } catch { return null; } };
+Object.assign(ScreenHubHome.prototype, {
+  /* HA mới lưu theo tài khoản (user data "core"); HA cũ không có systemData và lưu trên từng máy */
+  _isDefault() {
+    const h = this._h;
+    return (h.userData?.default_panel || h.systemData?.default_panel || legacyDefault()) === HOME_PATH;
+  },
+  _defRow() {
+    const on = this._isDefault();
+    return `<button class="mi" role="switch" aria-checked="${on}" data-a="defdash">${ic("mdi:home-lightning-bolt")}<span class="sp">Dashboard mặc định</span><span class="sw${on ? " on" : ""}"><i></i></span></button>`;
+  },
+  async _toggleDefault(el) {
+    if (this._defBusy) return;
+    this._defBusy = true;
+    const on = el.getAttribute("aria-checked") !== "true";
+    try {
+      if (this._h.systemData === undefined) {
+        if (on) localStorage.setItem("defaultPanel", JSON.stringify(HOME_PATH));
+        else localStorage.removeItem("defaultPanel");
+      } else {
+        /* đọc lại trước khi ghi để không làm mất các tùy chọn khác của tài khoản */
+        const { value } = await this._h.callWS({ type: "frontend/get_user_data", key: "core" });
+        const next = { ...value };
+        if (on) next.default_panel = HOME_PATH;
+        else if (this._h.systemData?.default_panel === HOME_PATH) next.default_panel = "home";
+        else delete next.default_panel;
+        await this._h.callWS({ type: "frontend/set_user_data", key: "core", value: next });
+        localStorage.removeItem("defaultPanel");
+      }
+      el.setAttribute("aria-checked", on);
+      el.querySelector(".sw").classList.toggle("on", on);
+    } catch (e) { this._toast("Không lưu được: " + (e.message || e.code || "")); }
+    finally { this._defBusy = false; }
+  },
+});
+CSS += `
+.box .mi .sp{flex:1}.box .mi .sw{display:block;pointer-events:none}.box .mi .sw:not(.on)::before{background:#2a1b2233;box-shadow:none}
 `;
 customElements.define("screen-hub-home", ScreenHubHome);
