@@ -41,18 +41,18 @@ class ScreenHubHome extends HTMLElement {
     }, { passive: false });
     /* không để app Home Assistant bắt mất thao tác vuốt trên thanh tầng */
     for (const t of ["touchstart", "touchmove"]) r.addEventListener(t, (e) => { if (e.target.closest("nav")) e.stopPropagation(); }, { passive: true });
-    /* cuộn qua đồng hồ lớn thì thanh trên cùng ghim lại và hiện giờ cỡ nhỏ */
-    addEventListener("scroll", () => {
-      const bar = r.querySelector(".top-bar"), clock = r.querySelector(".clock");
-      if (!bar || !clock) return;
-      const edge = bar.getBoundingClientRect().bottom, date = r.querySelector(".date");
-      this.toggleAttribute("scrolled", date.getBoundingClientRect().top < edge - 1);
-      this.toggleAttribute("stuck", clock.getBoundingClientRect().bottom <= edge + 8);
-    }, { capture: true, passive: true });
     r.addEventListener("change", (e) => this._change(e));
     r.addEventListener("pointerdown", (e) => this._down(e));
     r.addEventListener("pointermove", (e) => this._move(e));
     r.addEventListener("pointerup", () => this._up());
+    r.addEventListener("pointercancel", () => {
+      this._press();
+      const g = this._drag;
+      if (g?.card) { g.card.style.cssText = ""; g.card.classList.remove("lift"); g.to?.classList.remove("over"); }
+      this._drag = null;
+    });
+    r.addEventListener("touchmove", (e) => { if (this._drag?.card) e.preventDefault(); }, { passive: false });
+    r.addEventListener("contextmenu", (e) => { if (this.edit && e.target.closest(".card")) e.preventDefault(); });
     r.addEventListener("input", (e) => {
       if (e.target.matches("[data-q]")) this._list(e.target.value);
       else if (e.target.type === "range") {
@@ -518,13 +518,28 @@ class ScreenHubHome extends HTMLElement {
   /* kéo ngang trên ô đèn / quạt để chỉnh mức */
   _down(e) {
     this._swiped = false;
-    const h = e.target.closest("[data-grip]");
-    if (h) { const c = h.closest(".card"); h.setPointerCapture(e.pointerId); this._drag = { card: c, x: e.clientX, y: e.clientY }; return; }
+    const c = this.edit && !e.target.closest(".tools") && e.target.closest(".card");
+    if (c) {
+      this._press();
+      const { clientX: x, clientY: y, pointerId } = e;
+      this._hold = { x, y, t: setTimeout(() => {
+        this._hold = null;
+        if (!c.isConnected) return;
+        try { c.setPointerCapture(pointerId); } catch {}
+        c.classList.add("lift");
+        navigator.vibrate?.(30);
+        this._drag = { card: c, x, y };
+      }, 350) };
+      return;
+    }
     if (e.target.matches("input[type=range]")) { this._drag = { range: true }; return; }
     const el = e.target.closest("[data-dim]");
     if (el) this._drag = { el, x: e.clientX };
   }
+  _press() { clearTimeout(this._hold?.t); this._hold = null; }
   _move(e) {
+    /* ngón tay di chuyển trước khi đủ lâu nghĩa là đang cuộn trang */
+    if (this._hold && Math.hypot(e.clientX - this._hold.x, e.clientY - this._hold.y) > 10) this._press();
     const g = this._drag;
     if (g?.card) {
       g.card.style.cssText = `transform:translate(${e.clientX - g.x}px,${e.clientY - g.y}px);z-index:6;pointer-events:none;opacity:.85`;
@@ -542,6 +557,7 @@ class ScreenHubHome extends HTMLElement {
     g.el.querySelector("em").textContent = g.v + "%";
   }
   _up() {
+    this._press();
     const g = this._drag;
     if (g?.range) { setTimeout(() => { this._drag = null; }, 0); return; }
     this._drag = null;
@@ -552,8 +568,17 @@ class ScreenHubHome extends HTMLElement {
     if (id.startsWith("light.")) this._call("light", "turn_on", { entity_id: id, brightness_pct: g.v });
     else this._call("fan", "set_percentage", { entity_id: id, percentage: g.v });
   }
-  disconnectedCallback() { clearInterval(this._tick); this._tick = null; }
+  disconnectedCallback() { clearInterval(this._tick); this._tick = null; removeEventListener("scroll", this._onScroll, true); this._press(); }
   connectedCallback() {
+    /* cuộn qua đồng hồ lớn thì thanh trên cùng ghim lại */
+    this._onScroll ||= () => {
+      const r = this.shadowRoot, bar = r?.querySelector(".top-bar"), clock = r?.querySelector(".clock");
+      if (!bar || !clock) return;
+      const edge = bar.getBoundingClientRect().bottom;
+      this.toggleAttribute("scrolled", r.querySelector(".date").getBoundingClientRect().top < edge - 1);
+      this.toggleAttribute("stuck", clock.getBoundingClientRect().bottom <= edge + 8);
+    };
+    addEventListener("scroll", this._onScroll, { capture: true, passive: true });
     this._key ||= (e) => { if ((e.key === "Enter" || e.key === " ") && e.composedPath()[0].matches?.(".tap")) { e.preventDefault(); e.composedPath()[0].click(); } };
     this.addEventListener("keydown", this._key);
     this._tick ||= setInterval(() => { if (this.shadowRoot && this._h && !this._drag) this._render(); }, 10000);
@@ -562,7 +587,7 @@ class ScreenHubHome extends HTMLElement {
 }
 Object.assign(ScreenHubHome.prototype, {
   _card(d, ri, di, b) {
-    const tools = `<div class="tools"><span class="ib" data-grip aria-label="Kéo để di chuyển">${ic("mdi:drag")}</span>${b("dev", "pencil", "Sửa")}${b("del", "close", "Xóa")}</div>`;
+    const tools = `<div class="tools">${b("dev", "pencil", "Sửa")}${b("del", "close", "Xóa")}</div>`;
     return this._tile(d, { ri, di, tools });
   },
   _open(html) { this.shadowRoot.querySelector("#dlg").innerHTML = `<div class="shade"><div class="box" role="dialog">${html}</div></div>`; },
@@ -592,7 +617,10 @@ Object.assign(ScreenHubHome.prototype, {
   },
   _sensorList(q = "") {
     const energy = this.role === "energy", toks = fold(q).split(/\s+/).filter(Boolean);
+    /* cảm biến đã gán cho mục khác của inverter này thì không hiện lại */
+    const used = new Set(energy ? [] : Object.entries(this.cfg.sensors).filter(([role]) => role !== this.role).map(([, id]) => id));
     const found = Object.values(this._h.states)
+      .filter((s) => !used.has(s.entity_id))
       .filter((s) => (energy ? /^sensor\./ : /^(sensor|number|input_number)\./).test(s.entity_id))
       .filter((s) => !energy || s.attributes.device_class === "energy" || ["Wh", "kWh", "MWh", "GWh"].includes(s.attributes.unit_of_measurement))
       .filter((s) => toks.every((t) => fold(`${s.entity_id} ${s.attributes.friendly_name}`).includes(t))).slice(0, 60);
@@ -602,6 +630,7 @@ Object.assign(ScreenHubHome.prototype, {
   },
   _list(q = "") {
     if (this.role) return this._sensorList(q);
+    if (this.grp?.on) return this._groupList(q);
     q = q.toLowerCase();
     const ok = /^(light|switch|fan|input_boolean|automation|lock|cover|climate|media_player|scene|script|button|input_button|sensor|binary_sensor|weather)\./;
     const used = new Set(this._floors.flatMap((f) => f.rooms.flatMap((r) => r.devices.map((d) => d.entity_id))));
@@ -647,7 +676,7 @@ Object.assign(ScreenHubHome.prototype, {
       renroom: () => this._name("Đổi tên phòng", room.name, (v) => { room.name = v; }),
       delroom: () => { if (confirm(`Xóa phòng "${room.name}"?`)) { rooms.splice(ri, 1); done(); } },
       upr: () => { if (ri) { [rooms[ri - 1], rooms[ri]] = [room, rooms[ri - 1]]; delete room.rp; delete rooms[ri].rp; done(); } },
-      add: () => { this.role = null; this.target = room; this._open(`<h3>Thêm thiết bị</h3><div class="bar"><button data-a="newsolar">+ Inverter (NLMT)</button><button data-a="newenergy">+ Biểu đồ ĐNTT</button></div><input class="f" data-q placeholder="Tìm theo tên hoặc entity"><div class="list"></div><div class="bar end"><button data-a="x">Đóng</button></div>`); this._list(); },
+      add: () => { this.role = null; this.target = room; this.grp = { on: false, open: null, sel: new Set() }; this._open(`<h3>Thêm thiết bị</h3><div class="seg grp-seg"><button class="on" data-a="grpmode" data-v="0">Đơn lẻ</button><button data-a="grpmode" data-v="1">Theo thiết bị</button></div><div class="bar"><button data-a="newsolar">+ Inverter (NLMT)</button><button data-a="newenergy">+ Biểu đồ ĐNTT</button></div><input class="f" data-q placeholder="Tìm theo tên hoặc entity"><div class="list"></div><div class="bar end"><button data-a="x">Đóng</button></div>`); this._list(); },
       pick: () => { this.target.devices.push({ entity_id: el.dataset.e }); el.remove(); done(); },
       del: () => { room.devices.splice(+card.dataset.d, 1); done(); },
       dev: async () => {
@@ -690,6 +719,7 @@ Object.assign(ScreenHubHome.prototype, {
   _addVirtual(dev) { this.target.devices.push(dev); this._last = ""; this._render(); this._config(dev); },
   _drop(g) {
     g.card.style.cssText = "";
+    g.card.classList.remove("lift");
     const t = g.to; if (!t) return;
     t.classList.remove("over");
     const rooms = this._floors[this.floor].rooms, from = rooms[+g.card.dataset.r];
@@ -759,7 +789,7 @@ header{display:flex;align-items:center;gap:8px;padding:calc(10px + env(safe-area
 h2{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:18px;font-weight:400;margin:18px 2px 8px}
 .room h2{min-height:40px}.room h2 small{flex:1;text-align:right;font-size:12px;color:var(--dim)}.rpw{width:40px;height:40px;min-width:40px;min-height:40px}.rpw.on{background:var(--amber);color:var(--ink);box-shadow:none}
 .card>:not(.tools){pointer-events:none}.card .val{visibility:hidden}.tools{position:absolute;top:10px;right:8px;display:flex;z-index:2}
-.tools .ib{display:inline-grid;place-items:center;min-width:34px;min-height:40px;padding:0}[data-grip]{touch-action:none;cursor:grab}
+.tools .ib{display:inline-grid;place-items:center;min-width:34px;min-height:40px;padding:0}.card{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:grab}.card.lift{transform:scale(1.05);box-shadow:0 14px 30px #0008}
 .over{outline:2px dashed var(--amber)}.add{border:1px dashed #ffffff66;background:transparent;min-height:112px;border-radius:26px;font-size:13px}
 /* hộp thoại */
 .shade{position:fixed;inset:0;z-index:6;background:#000a;display:grid;place-items:center;padding:16px}.box{width:min(100%,420px);max-height:85vh;overflow:auto;box-sizing:border-box;padding:18px;border-radius:28px;background:var(--cream);color:var(--ink)}
@@ -861,7 +891,7 @@ input.warm{background:linear-gradient(90deg,#ffb257,#fff4e0,#cfe4ff)}
 .orb ha-icon{color:var(--o)}.orb b{font-size:17px;white-space:nowrap}.orb em{font-size:11px;white-space:nowrap}
 .sun{--o:#ffc93c;left:34.15%;top:1%}.net{--o:#6fc3ea;left:0;top:37.3%}.house{--o:#f4ecd8;right:0;top:37.3%}.bat{--o:#8bdc9b;left:34.15%;bottom:1%}
 .core-inv{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;place-items:center;width:17%;aspect-ratio:1;border-radius:18px;background:var(--cream);color:var(--ink)}
-.core-inv small{position:absolute;left:calc(100% + 4px);bottom:calc(100% - 4px);font-size:11px;color:var(--dim);white-space:nowrap}
+.core-inv small{position:absolute;left:50%;top:calc(100% + 5px);transform:translateX(-50%);padding:2px 7px;border-radius:999px;background:#2a1520;font-size:11px;color:var(--dim);white-space:nowrap}
 .sun-panel dl{display:grid;gap:8px;margin:0}
 .sun-panel dl div{min-width:0}.sun-panel dt{font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sun-panel dd{margin:2px 0 0;font-size:18px;white-space:nowrap}.sun-panel dd small{margin-left:3px;font-size:11px;color:var(--dim)}
 .sun-panel .today{grid-template-columns:repeat(3,1fr)}.today div{padding:10px 10px 10px 12px;border-radius:18px;background:#ffffff10;box-shadow:inset 3px 0 0 var(--k)}
@@ -966,7 +996,7 @@ Object.assign(ScreenHubHome.prototype, {
   },
   _amView() {
     const am = this.am, f = am.form, admin = this._h.user?.is_admin;
-    const title = f?.pick ? "Chọn thiết bị" : f ? AM_KINDS[f.kind][0] + " mới" : "Cảnh, tự động hóa, nút ảo";
+    const title = f?.pick ? "Chọn thiết bị" : f ? (f.editId ? "Sửa " + AM_KINDS[f.kind][0].toLowerCase() : AM_KINDS[f.kind][0] + " mới") : "Cảnh, tự động hóa, nút ảo";
     return `<div class="view v2 am" role="dialog" aria-label="${title}" style="--accent:var(--amber);--lv:0"><header><button class="round" data-a="amback" aria-label="Quay lại">${ic("mdi:chevron-left")}</button><div class="ttl"><span class="title">${title}</span></div><span></span></header>
       <div class="panel">${f ? this._amForm(f) : this._amList(am.tab, admin)}</div></div>`;
   },
@@ -978,6 +1008,7 @@ Object.assign(ScreenHubHome.prototype, {
       return `<div class="am-item"><span class="ico">${ic(st.attributes.icon || (scene ? "mdi:party-popper" : "mdi:robot"))}</span><b>${esc(this._amName(id))}</b>
         ${scene || virt ? "" : `<button class="sw${on ? " on" : ""}" role="switch" aria-checked="${on}" aria-label="Bật hoặc tạm dừng" data-a="amtoggle" data-v="${esc(id)}"><i></i></button>`}
         ${virt ? "" : `<button class="round" data-a="amrun" data-v="${esc(id)}" aria-label="Chạy ngay">${ic("mdi:play")}</button>`}
+        ${admin && cfg && !virt ? `<button class="round" data-a="amedit" data-v="${esc(id)}" aria-label="Sửa">${ic("mdi:pencil")}</button>` : ""}
         ${admin && cfg ? `<button class="round${this.armed === id ? " sel" : ""}" data-a="amdel" data-v="${esc(id)}" aria-label="${this.armed === id ? "Chạm lần nữa để xóa" : "Xóa"}">${ic(this.armed === id ? "mdi:check" : "mdi:delete")}</button>` : ""}</div>`;
     }).join("");
     return `<div class="seg">${[["scene", "Cảnh"], ["auto", "Tự động hóa"], ["virt", "Nút ảo"]].map(([k, l]) => `<button class="${k === tab ? "on" : ""}" data-a="amtab" data-v="${k}">${l}</button>`).join("")}</div>
@@ -1023,12 +1054,12 @@ Object.assign(ScreenHubHome.prototype, {
       when = box("Khi nào chạy", `<div class="seg">${[["time", "Theo giờ"], ["state", "Thiết bị"], ["sensor", "Cảm biến"]].map(([k, l]) => `<button class="${f.when === k ? "on" : ""}" data-a="amwhen" data-v="${k}">${l}</button>`).join("")}</div>${body}`);
     }
     const devices = Object.entries(f.items).map(([id, x]) => {
-      const dom = amDom(id), sl = dom === "scene" ? null : this._amLevel(id);
+      const dom = amDom(id), fixed = dom === "scene" || !AM_TARGET.includes(dom) || !this._st(id), sl = fixed ? null : this._amLevel(id);
       const [yes, no] = dom === "cover" ? ["Mở", "Đóng"] : dom === "media_player" ? ["Phát", "Dừng"] : ["Bật", "Tắt"];
       return `<div class="am-dev"><div class="am-line"><span>${esc(this._amName(id))}</span>
-        ${dom === "scene" ? "" : `<button class="am-state${x.on ? " sel" : ""}" data-a="amon" data-v="${esc(id)}|${x.on ? 0 : 1}" aria-label="Đổi trạng thái">${x.on ? yes : no}</button>`}
+        ${fixed ? "" : `<button class="am-state${x.on ? " sel" : ""}" data-a="amon" data-v="${esc(id)}|${x.on ? 0 : 1}" aria-label="Đổi trạng thái">${x.on ? yes : no}</button>`}
         <button class="am-del" data-a="ampick" data-v="${esc(id)}" aria-label="Bỏ thiết bị">${ic("mdi:close")}</button></div>
-        ${sl && x.on ? `<div class="am-lv"><input type="range" data-id2="${esc(id)}" min="${sl.min}" max="${sl.max}" value="${x.level}" style="--n:${(x.level - sl.min) / (sl.max - sl.min)}" aria-label="${sl.label}"><b data-lv="${esc(id)}">${x.level}${sl.unit}</b></div>` : ""}</div>`;
+        ${sl && x.on ? `<div class="am-lv"><input type="range" data-id2="${esc(id)}" min="${sl.min}" max="${sl.max}" value="${x.level ?? sl.def ?? sl.max}" style="--n:${((x.level ?? sl.def ?? sl.max) - sl.min) / (sl.max - sl.min)}" aria-label="${sl.label}"><b data-lv="${esc(id)}">${x.level == null ? "--" : x.level + sl.unit}</b></div>` : ""}</div>`;
     }).join("") + `<button class="am-more" data-a="ampopen">${ic("mdi:plus")}Chọn thiết bị</button>`;
     return box("Tên", `<input class="am-in am-name" data-k="name" maxlength="40" placeholder="${f.kind === "scene" ? "Ví dụ: Xem phim" : "Ví dụ: Bật đèn cổng buổi tối"}" aria-label="Tên">`
         + (f.kind === "scene" ? `<div class="am-icons">${AM_ICONS.map((i) => chip("amicon", "mdi:" + i, ic("mdi:" + i), f.icon === "mdi:" + i)).join("")}</div>` : ""))
@@ -1045,9 +1076,15 @@ Object.assign(ScreenHubHome.prototype, {
   },
   _amCool(id) { const m = this._st(id).attributes.hvac_modes || []; return m.includes("cool") ? "cool" : m.find((x) => x !== "off"); },
   _amSceneState(id, x) {
+    /* mục không đụng tới giữ nguyên bản gốc (màu đèn, hiệu ứng…) */
+    if (x.raw !== undefined && !x.dirty) return x.raw;
+    const old = typeof x.raw === "object" && x.on ? x.raw : {};
+    return { ...old, ...this._amNewState(id, x) };
+  },
+  _amNewState(id, x) {
     const dom = amDom(id), lv = this._amLevel(id) ? x.level : null;
     if (dom === "cover") return { state: x.on ? "open" : "closed", ...(lv != null ? { current_position: x.on ? lv : 0 } : {}) };
-    if (dom === "climate") return x.on ? { state: this._amCool(id), temperature: lv } : { state: "off" };
+    if (dom === "climate") return x.on ? { state: x.mode || this._amCool(id), ...(lv != null ? { temperature: lv } : {}) } : { state: "off" };
     if (dom === "media_player") return { state: x.on ? "playing" : "paused" };
     return { state: x.on ? "on" : "off", ...(x.on && lv != null ? (dom === "light" ? { brightness: Math.round(lv * 2.55) } : { percentage: lv }) : {}) };
   },
@@ -1056,7 +1093,7 @@ Object.assign(ScreenHubHome.prototype, {
     const act = (action, data) => ({ action, target: { entity_id: id }, ...(data ? { data } : {}) });
     if (dom === "scene") return [act("scene.turn_on")];
     if (dom === "cover") return [x.on ? (lv != null ? act("cover.set_cover_position", { position: lv }) : act("cover.open_cover")) : act("cover.close_cover")];
-    if (dom === "climate") return x.on ? [act("climate.set_hvac_mode", { hvac_mode: this._amCool(id) }), act("climate.set_temperature", { temperature: lv })] : [act("climate.set_hvac_mode", { hvac_mode: "off" })];
+    if (dom === "climate") return x.on ? [act("climate.set_hvac_mode", { hvac_mode: x.mode || this._amCool(id) }), ...(lv != null ? [act("climate.set_temperature", { temperature: lv })] : [])] : [act("climate.set_hvac_mode", { hvac_mode: "off" })];
     if (dom === "media_player") return [act(x.on ? "media_player.media_play" : "media_player.media_pause")];
     if (x.on && lv != null) return [act(dom === "light" ? "light.turn_on" : "fan.set_percentage", dom === "light" ? { brightness_pct: lv } : { percentage: lv })];
     return [act(`${dom}.turn_${x.on ? "on" : "off"}`)];
@@ -1067,7 +1104,7 @@ Object.assign(ScreenHubHome.prototype, {
     if (!amHelper(f.kind) && !items.length) return this._toast("Hãy chọn ít nhất một thiết bị");
     let cfg;
     if (amHelper(f.kind)) cfg = { name, icon: f.icon };
-    else if (f.kind === "scene") cfg = { name, icon: f.icon, entities: Object.fromEntries(items.map(([id, x]) => [id, this._amSceneState(id, x)])) };
+    else if (f.kind === "scene") cfg = { ...f.orig, name, icon: f.icon, entities: Object.fromEntries(items.map(([id, x]) => [id, this._amSceneState(id, x)])) };
     else {
       let trigger, conditions = [];
       if (f.when === "time") {
@@ -1083,13 +1120,14 @@ Object.assign(ScreenHubHome.prototype, {
         if (!f.sensor || f.num === "") return this._toast("Hãy chọn cảm biến và nhập ngưỡng");
         trigger = { trigger: "numeric_state", entity_id: f.sensor, [f.cmp]: +f.num };
       }
-      cfg = { alias: name, description: "", mode: "single", triggers: [trigger], conditions, actions: items.flatMap(([id, x]) => this._amActions(id, x)) };
+      const { trigger: _a, condition: _b, action: _c, ...keep } = f.orig || {};
+      cfg = { description: "", mode: "single", ...keep, alias: name, triggers: [trigger], conditions, actions: items.flatMap(([id, x]) => this._amActions(id, x)) };
     }
     if (this._amBusy) return;
     this._amBusy = true;
     const at = this.am.at;
     try {
-      const key = String(Date.now()), dom = f.kind === "auto" ? "automation" : f.kind;
+      const key = f.editId || String(Date.now()), dom = f.kind === "auto" ? "automation" : f.kind;
       let find;
       if (amHelper(f.kind)) {
         const made = await this._h.callWS({ type: `${dom}/create`, ...cfg });
@@ -1098,11 +1136,12 @@ Object.assign(ScreenHubHome.prototype, {
         await this._h.callApi("POST", `config/${dom}/config/${key}`, cfg);
         find = () => this._amAll(dom).find((i) => this._st(i).attributes.id === key);
       }
+      if (f.editId) { this.am = { tab: this.am.tab, form: null }; this._render(); return; }
       /* chờ Home Assistant đăng ký thực thể mới */
       let id = find();
       for (let n = 0; !id && n < 25; n++) { await new Promise((r) => setTimeout(r, 200)); id = find(); }
       this.am = null;
-      if (id) this._floors[at.f].rooms[at.r].devices.push({ entity_id: id });
+      if (id) { this._floors[at.f].rooms[at.r].devices.push({ entity_id: id }); (this.amMade ||= []).push(id); }
       this._render();
       if (!id) this._toast("Đã tạo. Hãy thêm bằng nút Thêm thiết bị.");
     } catch (e) { this._toast("Không tạo được: " + (e.body?.message || e.message || "lỗi không rõ")); }
@@ -1121,6 +1160,7 @@ Object.assign(ScreenHubHome.prototype, {
   },
   _click(e) {
     const el = e.target.closest("[data-a]"), act = el?.dataset.a;
+    if (act === "cancel" && this.edit && this.amMade?.length) return this._amAsk();
     if (!act?.startsWith("am")) return base_._click.call(this, e);
     const v = el.dataset.v, am = this.am, f = am?.form;
     if (act === "amrun") {
@@ -1128,13 +1168,15 @@ Object.assign(ScreenHubHome.prototype, {
       return;
     }
     if (act === "amopen") this.am = { tab: "scene", form: null };
+    else if (act === "amedit") return this._amEdit(v);
+    else if (act === "amkeep" || act === "amdrop") return this._amCancel(act === "amdrop");
     else if (act === "amadd") {
       if (!this._h.user?.is_admin) return this._toast("Chỉ quản trị viên tạo được");
       return this._open(`<h3>Tạo mới trong phòng</h3>${Object.entries(AM_KINDS).map(([k, [label, icon, hint]]) => `<button class="mi am-kind" data-a="amkind" data-v="${k}" data-r="${el.dataset.r}">${ic("mdi:" + icon)}<span><b>${label}</b><em>${hint}</em></span></button>`).join("")}<div class="bar end"><button data-a="x">Hủy</button></div>`);
     } else if (act === "amkind") {
       this._close();
       this.am = { at: { f: this.floor, r: +el.dataset.r }, form: { kind: v, room: `${this.floor}.${el.dataset.r}`, q: "", name: "", icon: "mdi:" + (amHelper(v) ? (v === "input_button" ? AM_HELPER_ICONS[0] : AM_HELPER_ICONS[1]) : AM_ICONS[0]), items: {}, when: "time", at: "18:00", days: AM_DAYS.map((d) => d[0]), src: "", to: 0, sensor: "", cmp: "above", num: "" } };
-    } else if (act === "amback") { if (f?.pick) f.pick = false; else this.am = null; }
+    } else if (act === "amback") { if (f?.pick) f.pick = false; else if (f?.editId) am.form = null; else this.am = null; }
     else if (act === "ampopen") { this._amTop = this.shadowRoot.querySelector(".view.am").scrollTop; f.pick = true; f.q = ""; }
     else if (act === "ampdone") f.pick = false;
     else if (act === "amroom") f.room = v;
@@ -1151,7 +1193,7 @@ Object.assign(ScreenHubHome.prototype, {
     else if (act === "amcmp") f.cmp = v;
     else if (act === "amday") f.days = f.days.includes(v) ? f.days.filter((d) => d !== v) : AM_DAYS.map((d) => d[0]).filter((d) => d === v || f.days.includes(d));
     else if (act === "ampick") { if (f.items[v]) delete f.items[v]; else f.items[v] = { on: true, level: amDom(v) === "scene" ? null : this._amLevel(v)?.def ?? null }; }
-    else if (act === "amon") { const [id, on] = v.split("|"); f.items[id].on = on === "1"; }
+    else if (act === "amon") { const [id, on] = v.split("|"); Object.assign(f.items[id], { on: on === "1", dirty: true }); }
     else if (act === "amsave") return this._amSave();
     this._render();
   },
@@ -1159,7 +1201,7 @@ Object.assign(ScreenHubHome.prototype, {
     if (!e.target.closest(".am")) return base_._change.call(this, e);
     const el = e.target, f = this.am.form;
     this._drag = null;
-    if (el.dataset.id2) f.items[el.dataset.id2].level = +el.value;
+    if (el.dataset.id2) Object.assign(f.items[el.dataset.id2], { level: +el.value, dirty: true });
     else if (el.dataset.k) f[el.dataset.k] = el.value;
     if (el.dataset.k === "src") f.to = 0;
     this._render();
@@ -1208,5 +1250,160 @@ main>div:first-child{display:contents}
 .top-bar .sp{min-width:0}
 .top-bar .pill{padding-left:12px;padding-right:12px;white-space:nowrap}
 :host([scrolled]) .top-bar{background:#4a2635f5;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 8px 20px #0004}
+`;
+/* ===== sửa cảnh, tự động hóa đã tạo và dọn mục mới khi bấm Hủy ===== */
+const amStable = (v) => Array.isArray(v) ? `[${v.map(amStable).join(",")}]` : v && typeof v === "object"
+  ? `{${Object.keys(v).sort().map((k) => `${k}:${amStable(v[k])}`).join(",")}}` : JSON.stringify(v);
+const amList = (v) => (v == null ? [] : Array.isArray(v) ? v : [v]);
+Object.assign(ScreenHubHome.prototype, {
+  /* đọc cấu hình vào form; trả về null nếu có phần form không diễn tả được */
+  _amParse(cfg) {
+    const triggers = amList(cfg.triggers || cfg.trigger).map(({ platform, ...t }) => (platform ? { trigger: platform, ...t } : t));
+    const conditions = amList(cfg.conditions || cfg.condition);
+    const actions = amList(cfg.actions || cfg.action).map(({ service, ...a }) => (service ? { action: service, ...a } : a));
+    const f = { when: "time", at: "18:00", days: AM_DAYS.map((d) => d[0]), src: "", to: 0, sensor: "", cmp: "above", num: "", items: {} };
+    const t = triggers[0];
+    if (triggers.length !== 1) return null;
+    if (t.trigger === "time" && typeof t.at === "string") {
+      f.at = t.at.slice(0, 5);
+      if (conditions[0]?.weekday) f.days = amList(conditions[0].weekday);
+    } else if (t.trigger === "state" && typeof t.entity_id !== "object") {
+      f.when = "state"; f.src = t.entity_id; f.to = ["off", "closed", "locked"].includes(t.to) ? 1 : 0;
+    } else if (t.trigger === "numeric_state" && typeof t.entity_id === "string") {
+      f.when = "sensor"; f.sensor = t.entity_id; f.cmp = t.below != null ? "below" : "above"; f.num = String(t[f.cmp]);
+    } else return null;
+    for (const a of actions) {
+      const id = a.target?.entity_id;
+      if (typeof id !== "string" || !this._st(id) || ![...AM_TARGET, "scene"].includes(amDom(id))) return null;
+      const x = (f.items[id] ||= { on: true, level: null }), d = a.data || {};
+      if (/turn_off|close_cover|media_pause/.test(a.action)) x.on = false;
+      if (d.hvac_mode) { if (d.hvac_mode === "off") x.on = false; else x.mode = d.hvac_mode; }
+      const level = d.brightness_pct ?? d.percentage ?? d.position ?? d.temperature;
+      if (level != null) x.level = level;
+    }
+    /* dựng lại từ form và so với bản gốc: khác là không cho sửa, tránh làm mất cấu hình */
+    const rebuilt = { triggers: [this._amTrigger(f)], conditions: f.when === "time" && f.days.length < 7 ? [{ condition: "time", weekday: f.days }] : [],
+      actions: Object.entries(f.items).flatMap(([id, x]) => this._amActions(id, x)) };
+    const same = { triggers: triggers.map((v) => (v.trigger === "time" && v.at?.length === 5 ? { ...v, at: v.at + ":00" } : v)), conditions, actions };
+    return amStable(rebuilt) === amStable(same) ? f : null;
+  },
+  _amTrigger(f) {
+    if (f.when === "time") return { trigger: "time", at: f.at + ":00" };
+    if (f.when === "sensor") return { trigger: "numeric_state", entity_id: f.sensor, [f.cmp]: +f.num };
+    const pair = f.src.startsWith("cover.") ? ["open", "closed"] : f.src.startsWith("lock.") ? ["unlocked", "locked"] : ["on", "off"];
+    return { trigger: "state", entity_id: f.src, ...(f.src.startsWith("input_button.") ? {} : { to: pair[f.to] }) };
+  },
+  async _amEdit(entity) {
+    if (this._amBusy) return;
+    const dom = amDom(entity), key = this._st(entity).attributes.id;
+    this._amBusy = true;
+    try {
+      const cfg = await this._h.callApi("GET", `config/${dom}/config/${key}`);
+      const base = { editId: key, orig: cfg, q: "", room: "", name: cfg.name || cfg.alias || this._amName(entity) };
+      let form;
+      if (dom === "scene") {
+        const items = {};
+        for (const [id, raw] of Object.entries(cfg.entities || {})) {
+          const st = typeof raw === "object" ? raw : { state: raw };
+          const level = st.brightness != null ? Math.round(st.brightness / 2.55) : st.percentage ?? st.current_position ?? st.temperature ?? null;
+          items[id] = { on: !["off", "closed", "paused", "idle"].includes(String(st.state)), level, mode: amDom(id) === "climate" && st.state !== "off" ? st.state : undefined, raw };
+        }
+        form = { ...base, kind: "scene", icon: cfg.icon || "mdi:" + AM_ICONS[0], items };
+      } else {
+        const parsed = this._amParse(cfg);
+        if (!parsed) return this._toast("Tự động hóa này có phần nâng cao, hãy sửa trong Home Assistant");
+        form = { ...base, kind: "auto", icon: "mdi:robot", ...parsed };
+      }
+      this.am = { tab: this.am.tab, form };
+      this._render();
+    } catch (e) { this._toast("Không mở được: " + (e.body?.message || e.message || "")); }
+    finally { this._amBusy = false; }
+  },
+  _amAsk() {
+    this._open(`<h3>Bạn vừa tạo ${this.amMade.length} mục mới</h3><p>Giữ lại trên Home Assistant hay xóa luôn?</p>${this.amMade.map((i) => `<p><b>${esc(this._amName(i))}</b></p>`).join("")}<div class="bar end"><button data-a="x">Quay lại</button><button data-a="amkeep">Giữ lại</button><button class="save" data-a="amdrop">Xóa luôn</button></div>`);
+  },
+  async _amCancel(drop) {
+    const made = this.amMade || [];
+    this.amMade = [];
+    this._close();
+    this.layout = this.bak; this.edit = false; this.am = null;
+    this._last = ""; this._render();
+    if (drop) for (const id of made) if (this._st(id)) await this._amRemove(id);
+  },
+});
+const amSave_ = ScreenHubHome.prototype._save;
+ScreenHubHome.prototype._save = async function () {
+  await amSave_.call(this);
+  if (!this.edit) this.amMade = [];
+};
+/* ===== thêm theo thiết bị: gom thực thể của cùng một thiết bị Home Assistant ===== */
+Object.assign(ScreenHubHome.prototype, {
+  _groups() {
+    const ok = /^(light|switch|fan|input_boolean|lock|cover|climate|media_player|scene|script|button|input_button|sensor|binary_sensor)\./;
+    const used = new Set(this._floors.flatMap((f) => f.rooms.flatMap((r) => r.devices.map((d) => d.entity_id))));
+    const map = new Map();
+    /* bỏ thực thể ẩn và thực thể cấu hình / chẩn đoán (cường độ sóng, khởi động lại…) */
+    for (const [id, e] of Object.entries(this._h.entities || {})) {
+      if (!e.device_id || e.hidden || e.entity_category || !ok.test(id) || !this._st(id)) continue;
+      const dev = this._h.devices?.[e.device_id];
+      const g = map.get(e.device_id) || { key: e.device_id, name: dev?.name_by_user || dev?.name || e.device_id, all: [], free: [] };
+      g.all.push(id);
+      if (!used.has(id)) g.free.push(id);
+      map.set(e.device_id, g);
+    }
+    return [...map.values()].filter((g) => g.all.length > 1).sort((a, b) => a.name.localeCompare(b.name, "vi", { numeric: true }))
+      .map((g) => (g.free.sort((a, b) => a.localeCompare(b, "vi", { numeric: true })), g));
+  },
+  _entName(id) { return this._st(id)?.attributes.friendly_name || id; },
+  _groupList(q = "") {
+    const box = this.shadowRoot.querySelector(".list"), y = box.scrollTop, g = this.grp, key = fold(q.trim());
+    const list = this._groups().filter((d) => !key || fold([d.name, ...d.all.map((i) => this._entName(i))].join(" ")).includes(key));
+    box.innerHTML = list.map((d) => {
+      const open = g.open === d.key, n = d.free.length;
+      const head = `<button class="grp-head" data-a="grpopen" data-v="${esc(d.key)}" aria-expanded="${open}"${n ? "" : " disabled"}><b>${esc(d.name)}</b><em>${n ? `${n}/${d.all.length} thực thể chưa thêm` : "Đã thêm đủ"}</em></button>`;
+      if (!open || !n) return head;
+      const count = d.free.filter((i) => g.sel.has(i)).length;
+      return head + `<div class="grp-body">${d.free.map((i) => `<button class="grp-item${g.sel.has(i) ? " sel" : ""}" aria-pressed="${g.sel.has(i)}" data-a="grpsel" data-v="${esc(i)}"><span><b>${esc(this._entName(i))}</b><em>${esc(i)}</em></span>${ic(g.sel.has(i) ? "mdi:check" : "mdi:plus")}</button>`).join("")}
+        <button class="grp-add" data-a="grpadd"${count ? "" : " disabled"}>Thêm ${count} thực thể vào phòng</button></div>`;
+    }).join("") || `<p class="note">${key ? "Không tìm thấy thiết bị" : "Chưa có thiết bị nào có nhiều thực thể"}</p>`;
+    box.scrollTop = y;
+  },
+});
+const grpClick = ScreenHubHome.prototype._click;
+ScreenHubHome.prototype._click = function (e) {
+  const el = e.target.closest("[data-a]"), act = el?.dataset.a;
+  if (!act?.startsWith("grp")) return grpClick.call(this, e);
+  const g = this.grp, v = el.dataset.v, root = this.shadowRoot;
+  if (act === "grpmode") {
+    g.on = v === "1";
+    root.querySelectorAll(".grp-seg button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
+    root.querySelector("#dlg .bar").hidden = g.on;
+  } else if (act === "grpopen") {
+    g.open = g.open === v ? null : v;
+    /* mở thiết bị nào thì chọn sẵn các thực thể điều khiển được, cảm biến để tự chọn */
+    g.sel = new Set((this._groups().find((d) => d.key === g.open)?.free || []).filter((i) => !/^(sensor|binary_sensor)\./.test(i)));
+  } else if (act === "grpsel") { if (!g.sel.delete(v)) g.sel.add(v); }
+  else if (act === "grpadd") {
+    const dev = this._groups().find((d) => d.key === g.open), free = dev?.free || [];
+    /* bỏ tên thiết bị lặp ở đầu để thẻ hiện được "Nút 1", "Nút 2"… thay vì bị cắt chữ */
+    const picked = free.filter((i) => g.sel.has(i));
+    /* giới hạn của máy chủ (layout.py): 40 thiết bị mỗi phòng */
+    if (this.target.devices.length + picked.length > 40) return this._toast("Mỗi phòng tối đa 40 thiết bị");
+    this.target.devices.push(...picked.map((entity_id) => {
+      const full = this._entName(entity_id), short = full.startsWith(dev.name) ? full.slice(dev.name.length).replace(/^[\s\-–:]+/, "") : "";
+      /* máy chủ chỉ nhận tên tối đa 24 ký tự; dài hơn thì để tên mặc định */
+      return short && short.length <= 24 ? { entity_id, name: short } : { entity_id };
+    }));
+    g.open = null; g.sel = new Set(); this._last = ""; this._render();
+  }
+  this._list(root.querySelector("#dlg [data-q]").value);
+};
+CSS += `
+.box .grp-seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:999px;background:#2a1b2214}
+.box .grp-seg button{background:transparent;color:var(--ink)}.box .grp-seg button.on{background:var(--ink);color:var(--cream)}
+.box .bar[hidden]{display:none}
+.list .grp-head[aria-expanded=true]{background:var(--ink);color:var(--cream)}.list .grp-head:disabled{opacity:.5}
+.grp-body{padding-left:10px}.list .grp-item{display:flex;align-items:center;justify-content:space-between;gap:8px}.grp-item span{min-width:0;overflow-wrap:anywhere}.grp-item b,.grp-item em{display:block}.list .grp-item.sel{background:var(--amber);color:var(--ink)}
+.list .grp-add{text-align:center;background:var(--ink);color:var(--cream);font-weight:600;min-height:48px}.list .grp-add:disabled{opacity:.4}
 `;
 customElements.define("screen-hub-home", ScreenHubHome);
