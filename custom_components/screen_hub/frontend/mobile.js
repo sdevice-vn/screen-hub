@@ -4,7 +4,7 @@ const copy = (o) => JSON.parse(JSON.stringify(o));
 const uid = () => Date.now().toString(36);
 const BAD = ["unavailable", "unknown"];
 const ic = (n) => `<ha-icon icon="${esc(n)}"></ha-icon>`;
-const DEF = { light: "lightbulb", switch: "power-socket", fan: "fan", lock: "lock", cover: "curtains", climate: "air-conditioner", media_player: "speaker", scene: "palette", script: "play", sensor: "gauge", binary_sensor: "eye", weather: "weather-partly-cloudy", solar: "solar-power", energy: "meter-electric" };
+const DEF = { light: "lightbulb", switch: "power-socket", fan: "fan", lock: "lock", cover: "curtains", climate: "air-conditioner", media_player: "speaker", scene: "palette", script: "play", sensor: "gauge", binary_sensor: "eye", automation: "robot", weather: "weather-partly-cloudy", solar: "solar-power", energy: "meter-electric" };
 const MODE = { off: "Tắt", cool: "Lạnh", heat: "Sưởi", dry: "Hút ẩm", fan_only: "Quạt", auto: "Tự động", heat_cool: "Tự động" };
 const WX = { sunny: "Nắng", cloudy: "Nhiều mây", partlycloudy: "Ít mây", rainy: "Mưa", pouring: "Mưa to", "clear-night": "Trời quang", fog: "Sương mù", lightning: "Dông", "lightning-rainy": "Mưa dông", windy: "Gió" };
 /* [role, nhãn ngắn trên thẻ, nhãn trong bảng chọn cảm biến]. Role phải khớp ROLES trong solar.py. */
@@ -41,6 +41,14 @@ class ScreenHubHome extends HTMLElement {
     }, { passive: false });
     /* không để app Home Assistant bắt mất thao tác vuốt trên thanh tầng */
     for (const t of ["touchstart", "touchmove"]) r.addEventListener(t, (e) => { if (e.target.closest("nav")) e.stopPropagation(); }, { passive: true });
+    /* cuộn qua đồng hồ lớn thì thanh trên cùng ghim lại và hiện giờ cỡ nhỏ */
+    addEventListener("scroll", () => {
+      const bar = r.querySelector(".top-bar"), clock = r.querySelector(".clock");
+      if (!bar || !clock) return;
+      const edge = bar.getBoundingClientRect().bottom, date = r.querySelector(".date");
+      this.toggleAttribute("scrolled", date.getBoundingClientRect().top < edge - 1);
+      this.toggleAttribute("stuck", clock.getBoundingClientRect().bottom <= edge + 8);
+    }, { capture: true, passive: true });
     r.addEventListener("change", (e) => this._change(e));
     r.addEventListener("pointerdown", (e) => this._down(e));
     r.addEventListener("pointermove", (e) => this._move(e));
@@ -51,8 +59,11 @@ class ScreenHubHome extends HTMLElement {
         this._fillRange(e.target);
         /* số lớn và hình cửa chạy theo tay ngay khi đang kéo */
         const set = e.target.dataset.set, out = set && r.querySelector(`[data-out="${set}"]`);
-        if (out) out.innerHTML = `${+e.target.value}<small>%</small>`;
-        if (set === "pos") { const shade = e.target.parentNode.querySelector("i"); if (shade) shade.style.height = `${100 - e.target.value}%`; }
+        if (out) out.innerHTML = `${+e.target.value}<small>${set === "temp" ? "°C" : "%"}</small>`;
+        const view = e.target.closest(".view");
+        if (set === "bri") view?.style.setProperty("--lv", e.target.value / 100);
+        if (set === "speed") view?.style.setProperty("--spin", `${(2.6 - e.target.value * 0.022).toFixed(2)}s`);
+        if (set === "pos") e.target.parentNode.style.setProperty("--closed", 100 - e.target.value);
       }
     });
     /* trình duyệt phát pointercancel ngay khi bắt đầu vuốt cuộn: chỉ vẽ lại nếu đang kéo dở một thẻ, nếu không thanh tầng bị thay mới và không cuộn được */
@@ -91,11 +102,11 @@ class ScreenHubHome extends HTMLElement {
     const b = (a, i, l, extra = "") => `<button class="ib" data-a="${a}" ${extra} aria-label="${l}">${ic("mdi:" + i)}</button>`;
     const head = E ? `<header>${b("cancel", "close", "Hủy")}<span class="title">Đang chỉnh sửa</span><button class="save" data-a="save">Lưu</button></header>` : this._hero();
     const bar = E ? `<nav class="tabs">${floors.map((f, i) => `<button class="${i === this.floor ? "on" : ""}" data-a="floor" data-i="${i}">${esc(f.name)}</button>`).join("")}${b("addfloor", "plus", "Thêm tầng")}</nav>
-      ${floors.length ? `<div class="bar"><button data-a="renfloor">Đổi tên tầng</button><button data-a="delfloor">Xóa tầng</button><button data-a="addroom">+ Thêm phòng</button></div>` : ""}` : "";
+      ${floors.length ? `<div class="bar"><button data-a="renfloor">Đổi tên tầng</button><button data-a="delfloor">Xóa tầng</button><button data-a="addroom">+ Thêm phòng</button><button data-a="amopen">Quản lý đã tạo</button></div>` : ""}` : "";
     const empty = `<p class="empty">Chưa có thiết bị. Mở menu ⋮ để chỉnh sửa hoặc lấy cấu hình từ màn hình HA.</p>`;
     const body = this.err ? `<p class="empty">${esc(this.err)} <button data-a="reload">Thử lại</button></p>`
       : E ? rooms.map((room, ri) => `<div class="room"><h2><span>${esc(room.name)}</span><span>${b("upr", "arrow-up", "Đưa phòng lên", `data-r="${ri}"`)}${b("renroom", "pencil", "Đổi tên phòng", `data-r="${ri}"`)}${b("delroom", "delete", "Xóa phòng", `data-r="${ri}"`)}</span></h2>
-          <div class="grid" data-r="${ri}">${room.devices.map((d, di) => this._card(d, ri, di, b)).join("")}<button class="add" data-a="add" data-r="${ri}">+ Thêm thiết bị</button></div></div>`).join("")
+          <div class="grid" data-r="${ri}">${room.devices.map((d, di) => this._card(d, ri, di, b)).join("")}<button class="add" data-a="add" data-r="${ri}">+ Thêm thiết bị</button><button class="add" data-a="amadd" data-r="${ri}">+ Tạo cảnh, nút ảo…</button></div></div>`).join("")
       : rooms.some((r) => r.devices.length) ? rooms.map((r, ri) => (r.devices.length ? this._room(r, ri) : "")).join("") : empty;
     const tab = (act, i, icon, label, on) => `<button class="${on ? "on" : ""}" data-a="${act}" data-i="${i}">${ic("mdi:" + icon)}<span>${esc(label)}</span></button>`;
     const dock = !E && floors.length > 1 ? `<nav class="dock">${floors.map((f, i) => tab("gofloor", i, "layers", f.name, i === this.floor)).join("")}</nav>` : "";
@@ -189,23 +200,27 @@ class ScreenHubHome extends HTMLElement {
   }
   _solar(sen) {
     const { pv, grid, bat, load, soc } = this._power(sen);
-    /* dòng chi tiết chỉ hiện khi đã chọn cảm biến */
-    const row = (label, value) => `<div><dt>${label}</dt><dd>${value}</dd></div>`;
-    const info = (label, k, unit) => (sen[k] ? row(label, `${this._num(sen[k]) == null ? "--" : vi(this._num(sen[k]), 1)} ${unit}`) : "");
-    const raw = (label, k) => (sen[k] ? row(label, esc(this._val(sen[k]))) : "");
-    const node = (cls, icon, label, value, rows) => `<div class="node ${cls}"><div class="nh"><i>${ic("mdi:" + icon)}</i><em>${label}</em></div><b>${value}</b><dl>${rows}</dl></div>`;
-    const line = (d, v, back) => `<path d="${d}" class="${v != null && Math.abs(v) >= 1 ? "live" + (back ? " back" : "") : ""}"/>`;
-    const link = (paths) => `<svg viewBox="0 0 100 50" preserveAspectRatio="none" aria-hidden="true">${paths}</svg>`;
-    const strings = [1, 2, 3].map((i) => raw(`Áp PV${i}`, `pv${i}_voltage`) + raw(`Dòng PV${i}`, `pv${i}_current`)).join("");
-    return `<div class="flow">
-      ${node("sun", "white-balance-sunny", "Mặt trời", watt(pv), info("Hôm nay", "yield_today", "kWh") + strings)}
-      ${node("house", "home", "Tải nhà", watt(load), info("Hôm nay", "load_today", "kWh") + raw("Backup", "backup_power") + raw("Áp", "backup_voltage"))}
-      <div class="link">${link(line("M25 0C25 25 40 25 50 25", pv) + line("M50 25C60 25 75 25 75 0", load) + line("M25 50C25 25 40 25 50 25", bat, bat > 0) + line("M75 50C75 25 60 25 50 25", grid, grid > 0))}
-        <span class="hub">${ic("mdi:flash")}</span>${sen.inverter_temp ? `<span class="temp">${esc(this._val(sen.inverter_temp))}</span>` : ""}</div>
-      ${node("bat", "battery", bat > 0 ? "Đang sạc" : bat < 0 ? "Đang xả" : "Pin lưu trữ", soc == null ? watt(bat == null ? null : Math.abs(bat)) : `${vi(soc, 0)}%`,
-        (soc != null && bat != null ? row("Công suất", watt(Math.abs(bat))) : "") + info("Sạc", "battery_charge_today", "kWh") + info("Xả", "battery_discharge_today", "kWh") + raw("Áp", "battery_voltage"))}
-      ${node("net", "transmission-tower", grid > 0 ? "Đẩy lưới" : grid < 0 ? "Lấy lưới" : "Lưới điện", grid == null ? "--" : watt(Math.abs(grid)),
-        info("Đã lấy", "grid_import_today", "kWh") + info("Đã phát", "grid_export_today", "kWh") + raw("Áp", "grid_voltage"))}</div>`;
+    const flowing = (v) => v != null && Math.abs(v) >= 1;
+    /* phần tải đang dùng không lấy từ lưới */
+    const self = load > 0 && grid != null ? Math.round(Math.min(1, Math.max(0, 1 - Math.max(0, -grid) / load)) * 100) : null;
+    const line = (d, v, color, back) => `<path d="${d}" class="base"/>${flowing(v) ? `<path d="${d}" class="run${back ? " back" : ""}" style="stroke:${color}"/>` : ""}`;
+    const node = (cls, icon, value, label, active, fill = 100) => `<div class="orb ${cls}${active ? " live" : ""}" style="--f:${fill}%"><div>${ic("mdi:" + icon)}<b>${value}</b><em>${label}</em></div></div>`;
+    const read = (k) => esc(this._val(sen[k]));
+    const today = [["yield_today", "Sản lượng", "#ffc93c"], ["load_today", "Tiêu thụ", "#f4ecd8"], ["grid_import_today", "Lấy từ lưới", "#6fc3ea"], ["grid_export_today", "Đẩy lên lưới", "#b79cf5"], ["battery_charge_today", "Sạc pin", "#8bdc9b"], ["battery_discharge_today", "Xả pin", "#4fd8c6"]]
+      .filter(([k]) => sen[k]).map(([k, label, color]) => `<div style="--k:${color}"><dt>${label}</dt><dd>${this._num(sen[k]) == null ? "--" : vi(this._num(sen[k]), 1)}<small>kWh</small></dd></div>`).join("");
+    const tech = SOLAR.filter(([k]) => sen[k] && /voltage|current|^pv\d_power|backup|temp/.test(k)).map(([k, , label]) => `<div><dt>${label}</dt><dd>${read(k)}</dd></div>`).join("");
+    const panes = [["today", "Hôm nay", today], ["tech", "Thông số", tech]].filter((x) => x[2]);
+    const cur = panes.find((x) => x[0] === this.seg?.[this.view]) || panes[0];
+    const sheet = !cur ? "" : `<div class="card-box">${panes.length > 1 ? `<div class="seg" role="tablist">${panes.map((x) => `<button role="tab" aria-selected="${x === cur}" class="${x === cur ? "on" : ""}" data-a="seg" data-v="${x[0]}">${x[1]}</button>`).join("")}</div>` : `<h3>${cur[1]}</h3>`}<dl class="${cur[0]}">${cur[2]}</dl></div>`;
+    return `<div class="stage">${self == null ? "" : `<p class="self">Đang tự cấp <b>${self}%</b> tải</p>`}
+      <div class="orbit"><svg viewBox="0 0 328 388" aria-hidden="true">
+        ${line("M164 104V166", pv, "#ffc93c")}${line("M100 194H136", grid, "#6fc3ea", grid > 0)}${line("M192 194H228", load, "#f4ecd8")}${line("M164 222V284", bat, "#8bdc9b", bat < 0)}</svg>
+        ${node("sun", "white-balance-sunny", watt(pv), "Mặt trời", flowing(pv))}
+        ${node("net", "transmission-tower", grid == null ? "--" : watt(Math.abs(grid)), grid > 0 ? "Đẩy lưới" : grid < 0 ? "Lấy lưới" : "Lưới điện", flowing(grid))}
+        <div class="core-inv">${ic("mdi:flash")}${sen.inverter_temp ? `<small>${read("inverter_temp")}</small>` : ""}</div>
+        ${node("house", "home", watt(load), "Tải nhà", flowing(load))}
+        ${node("bat", "battery", soc != null ? `${vi(soc, 0)}%` : bat == null ? "--" : watt(Math.abs(bat)), bat > 0 ? "Đang sạc" : bat < 0 ? "Đang xả" : "Pin", flowing(bat) || soc != null, soc ?? 100)}
+      </div>${soc != null && flowing(bat) ? `<span>Công suất pin ${watt(Math.abs(bat))}</span>` : ""}</div>${sheet}`;
   }
   /* Điện năng theo ngày lấy từ thống kê dài hạn của Recorder, tải lại sau mỗi 5 phút */
   _stats(sensor) {
@@ -249,6 +264,20 @@ class ScreenHubHome extends HTMLElement {
       <div class="card-box grow"><div class="plot"><div class="chart">${bars}${tip}</div></div><div class="axis">${ticks}</div></div>
       <dl class="stats">${kpi("Tháng này", total)}${kpi("Tháng trước", prev)}${kpi("TB mỗi ngày", total / today)}</dl>`;
   }
+  _since(st, on) {
+    const min = Math.floor((Date.now() - new Date(st?.last_changed || NaN)) / 60000);
+    if (Number.isNaN(min)) return on ? "Đang bật" : "Đã tắt";
+    const t = min < 1 ? "vừa xong" : min < 60 ? `${min} phút` : min < 1440 ? `${Math.floor(min / 60)} giờ` : `${Math.floor(min / 1440)} ngày`;
+    return `${on ? "Bật" : "Tắt"} ${t}`;
+  }
+  _accent(dom, info) {
+    const { a, s: state, on } = info;
+    if (dom === "solar" || dom === "energy") return "#ffc93c";
+    if (!on && dom !== "cover") return "#9b7585";
+    if (dom === "climate") return { cool: "#6fc3ea", heat: "#fb8a4c", dry: "#4fd8c6", fan_only: "#7ed596" }[state] || "#ffc93c";
+    if (dom === "light" && a.rgb_color && String(a.rgb_color) !== "255,255,255") return `rgb(${a.rgb_color})`;
+    return { fan: "#4fd8c6", cover: "#7cc6e6", media_player: "#b79cf5" }[dom] || "#ffc93c";
+  }
   _detail() {
     const d = this._devices().find((x) => x.entity_id === this.view);
     if (!d || this.edit) { this.view = null; return ""; }
@@ -260,13 +289,26 @@ class ScreenHubHome extends HTMLElement {
     const room = this._floors.flatMap((f) => f.rooms).find((r) => r.devices.includes(d));
     const power = ["light", "fan", "climate"].includes(dom) && !info.lost
       ? `<button class="round pwr${info.on ? " on" : ""}" data-a="quick" aria-label="${info.on ? "Tắt" : "Bật"}">${ic("mdi:power")}</button>` : "<span></span>";
-    return `<div class="view" role="dialog" data-id="${esc(d.entity_id)}" aria-label="${esc(name)}"><header><button class="round" data-a="closeview" aria-label="Quay lại">${ic("mdi:chevron-left")}</button>
-      <div class="ttl"><span class="title">${esc(name)}</span><small>${esc(room?.name || "")}</small></div>${power}</header>
+    return `<div class="view${cls === "ctrl" ? " v2" : ""}" data-on="${info.on ? 1 : 0}" role="dialog" data-id="${esc(d.entity_id)}" aria-label="${esc(name)}" style="--accent:${this._accent(dom, info)};--lv:${info.level / 100};--spin:${(2.6 - info.level * 0.022).toFixed(2)}s"><header><button class="round" data-a="closeview" aria-label="Quay lại">${ic("mdi:chevron-left")}</button>
+      <div class="ttl"><span class="title">${esc(name)}</span><small>${[esc(room?.name || ""), ["light", "fan", "climate", "switch"].includes(dom) && !info.lost ? this._since(this._st(d.entity_id), info.on) : ""].filter(Boolean).join(" · ")}</small></div>${power}</header>
       <div class="panel ${cls}">${body || `<p class="note center">Chưa chọn cảm biến. Mở Chỉnh sửa rồi bấm nút bút chì trên thẻ.</p>`}</div></div>`;
   }
   _roomInfo(room) {
     return ["t", "h", "p"].map((k) => this._st(room.hs?.[k])).filter((s) => s && !BAD.includes(s.state))
       .map((s) => esc(`${s.state} ${s.attributes.unit_of_measurement || ""}`)).join("&ensp;");
+  }
+  /* "curtain" (rèm) hay "roller" (cửa cuốn): người dùng chọn; chưa chọn thì đoán theo device_class như màn hình */
+  _coverKind(d) {
+    if (d.cover_style) return d.cover_style === "roller" ? "roller" : "curtain";
+    return ["curtain", "blind", "shade", "awning"].includes(this._st(d.entity_id)?.attributes.device_class) ? "curtain" : "roller";
+  }
+  _styleDrop(d) {
+    const list = [["curtain_both", "Rèm 2 bên"], ["curtain_left", "Rèm 1 bên (đặt bên trái)"], ["curtain_right", "Rèm 1 bên (đặt bên phải)"]];
+    const cur = list.find((x) => x[0] === d.cover_style) || list[0];
+    const item = ([k, label]) => `<i class="mini ${k.slice(8)}"></i><span>${label}</span>`;
+    return `<div class="styles"${this._coverKind(d) === "curtain" ? "" : " hidden"}><p class="note">Kiểu rèm</p>
+      <button class="drop" data-a="sdrop" data-v="${cur[0]}" aria-haspopup="listbox" aria-expanded="false">${item(cur)}${ic("mdi:chevron-down")}</button>
+      <div class="menu" role="listbox" hidden>${list.map((x) => `<button role="option" aria-selected="${x === cur}" data-a="cstyle" data-v="${x[0]}">${item(x)}</button>`).join("")}</div></div>`;
   }
   _info(d) {
     const id = d.entity_id, dom = id.split(".")[0], st = this._st(id), a = st?.attributes || {}, s = st?.state;
@@ -274,11 +316,24 @@ class ScreenHubHome extends HTMLElement {
     const lost = !["solar", "energy", "clock"].includes(dom) && (!st || (BAD.includes(s) && !run));
     const on = !lost && (dom === "lock" ? s === "unlocked" : dom === "cover" ? s !== "closed" : dom === "climate" ? s !== "off" : dom === "media_player" ? s === "playing" || s === "on" : s === "on");
     const level = !on ? 0 : dom === "light" && a.brightness ? Math.round(a.brightness / 2.55) : dom === "fan" && a.percentage != null ? Math.round(a.percentage) : 100;
-    return { id, dom, st, a, s, run, lost, on, level, name: d.name || a.friendly_name || id, icon: d.icon || a.icon || "mdi:" + (DEF[dom] || "toggle-switch") };
+    let icon = d.icon || a.icon || "mdi:" + (DEF[dom] || "toggle-switch");
+    if (dom === "cover" && !d.icon) icon = this._coverKind(d) === "curtain" ? (on ? "mdi:curtains" : "mdi:curtains-closed") : (on ? "mdi:window-shutter-open" : "mdi:window-shutter");
+    return { id, dom, st, a, s, run, lost, on, level, name: d.name || a.friendly_name || id, icon };
+  }
+  /* thẻ tự động hóa: cùng cỡ thẻ thường, công tắc cho phép chạy */
+  _autoTile(d, edit) {
+    const { id, lost, on, name, icon } = this._info(d);
+    const inner = `<div class="arow"><button class="ico" role="switch" aria-checked="${on}" aria-label="Bật hoặc tạm dừng ${esc(name)}" data-a="aen"${lost ? " disabled" : ""}>${ic(icon)}</button></div>
+      <div class="tx"><b>${esc(name)}</b><em>${lost ? "Mất kết nối" : on ? "Đang hoạt động" : "Đã tạm dừng"}</em></div>`;
+    const cls = `auto${on ? " live" : ""}${lost ? " na" : ""}`;
+    return edit
+      ? `<div class="tile card ${cls}" data-r="${edit.ri}" data-d="${edit.di}">${inner}${edit.tools}</div>`
+      : `<div class="tile ${cls}" data-id="${esc(id)}">${inner}</div>`;
   }
   _tile(d, edit) {
     const { id, dom, a, s, run, lost, on, level, name, icon } = this._info(d);
     if (dom === "clock" && !edit) return "";
+    if (dom === "automation") return this._autoTile(d, edit);
     let sub = "", val = "", act = "", quick = "", dim = false;
     if (dom === "clock") sub = "Đồng hồ";
     else if (dom === "solar") {
@@ -310,57 +365,58 @@ class ScreenHubHome extends HTMLElement {
       ? `<div class="tile card ${cls}" data-r="${edit.ri}" data-d="${edit.di}">${inner}${edit.tools}</div>`
       : `<div class="tile ${cls}" data-id="${esc(id)}" ${act ? `role="button" tabindex="0" data-a="${act}"` : ""}${dim ? ' data-dim="1"' : ""}>${inner}</div>`;
   }
-  /* màn hình điều khiển đầy đủ */
+  /* màn hình điều khiển đầy đủ: khung "sân khấu" tối mô phỏng thiết bị + các ô điều khiển sáng */
   _control(d) {
-    const { id, dom, a, s, lost, on, level, name, icon } = this._info(d);
-    if (lost) return `<div class="stage"><p class="note center">Thiết bị mất kết nối</p></div>`;
-    const act = (name2, i, label, sel, v = "") => `<button class="act${sel ? " sel" : ""}" data-a="${name2}" data-v="${esc(v)}">${ic("mdi:" + i)}<small>${esc(label)}</small></button>`;
-    const group = (title, list) => (list ? `<section><h3>${title}</h3><div class="acts">${list}</div></section>` : "");
-    const slider = (title, set, value, min, max, text, cls = "") => `<section><h3>${title}<span>${text}</span></h3><input class="${cls}" type="range" data-set="${set}" min="${min}" max="${max}" value="${value}" style="--n:${(value - min) / (max - min)}" aria-label="${title}"></section>`;
-    /* vòng cung 270°: phần đã tô ứng với độ sáng / tốc độ / nhiệt độ */
-    const dial = (pct, inner, color = "#ffc93c") => `<div class="dial"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="90" pathLength="100" class="track"/>
-      ${pct > 0 ? `<circle cx="100" cy="100" r="90" pathLength="100" style="stroke:${color};stroke-dasharray:${Math.min(100, pct) * 0.75} 100"/>` : ""}</svg><div class="core">${inner}</div></div>`;
-    const stage = (main, value, sub = "") => `<div class="stage">${main}<strong>${value}</strong>${sub ? `<span>${sub}</span>` : ""}</div>`;
-    const sheet = (html) => (html ? `<div class="card-box">${html}</div>` : "");
-    const orb = `<button class="power${on ? " on" : ""}" data-a="quick" aria-label="Bật hoặc tắt">${ic(icon)}</button>`;
-    /* số lớn phía trên + thanh trượt dọc ở giữa màn hình */
-    const tall = (title, set, value, min, color) => `<div class="stage"><div class="read"><strong data-out="${set}">${on ? `${value}<small>%</small>` : "Tắt"}</strong><span>${title}</span></div>
-      <div class="vs" style="--c:${color}"><input type="range" data-set="${set}" min="${min}" max="100" value="${Math.max(min, value)}" style="--n:${(Math.max(min, value) - min) / (100 - min)}" aria-label="${title}"><i>${ic(icon)}</i></div></div>`;
-    /* mỗi lúc chỉ hiện một nhóm tùy chọn, chọn bằng thanh chuyển */
+    const { id, dom, a, s, lost, on, level, icon } = this._info(d);
+    if (lost) return `<div class="hero"><p class="h-mid">Thiết bị mất kết nối</p></div>`;
+    const act = (n, i, label, sel, v = "") => `<button class="act${sel ? " sel" : ""}" data-a="${n}" data-v="${esc(v)}" aria-pressed="${!!sel}">${ic("mdi:" + i)}<small>${esc(label)}</small></button>`;
+    const acts = (list) => (list ? `<div class="acts">${list}</div>` : "");
+    const box = (html, title = "", right = "") => (html ? `<section class="box2">${title ? `<h3>${title}<span>${right}</span></h3>` : ""}${html}</section>` : "");
+    const range = (set, value, min, max, label, cls = "") => `<input class="${cls}" type="range" data-set="${set}" min="${min}" max="${max}" value="${value}" style="--n:${(value - min) / (max - min)}" aria-label="${label}">`;
+    const read = (big, sub, set = "") => `<div class="h-read"><strong${set ? ` data-out="${set}"` : ""}>${big}</strong><span>${sub}</span></div>`;
+    const levels = (cur) => `<div class="levels">${[25, 50, 75, 100].map((v) => `<button class="${on && Math.abs(cur - v) < 3 ? "sel" : ""}" data-a="level" data-v="${v}">${v}%</button>`).join("")}</div>`;
     const tabs = (list) => {
       const shown = list.filter((t) => t[2]);
       if (!shown.length) return "";
       const cur = shown.find((t) => t[0] === this.seg?.[id]) || shown[0];
-      return sheet((shown.length > 1 ? `<div class="seg" role="tablist">${shown.map((t) => `<button role="tab" aria-selected="${t === cur}" class="${t === cur ? "on" : ""}" data-a="seg" data-v="${t[0]}">${t[1]}</button>`).join("")}</div>` : `<h3>${shown[0][1]}</h3>`) + `<div class="pane">${cur[2]}</div>`);
+      return `<section class="box2">${shown.length > 1 ? `<div class="seg" role="tablist">${shown.map((t) => `<button role="tab" aria-selected="${t === cur}" class="${t === cur ? "on" : ""}" data-a="seg" data-v="${t[0]}">${t[1]}</button>`).join("")}</div>` : `<h3>${shown[0][1]}</h3>`}${cur[2]}</section>`;
     };
-    const acts = (list) => (list ? `<div class="acts">${list}</div>` : "");
+    const orb = `<button class="orb2${on ? " on" : ""}" data-a="quick" aria-label="Bật hoặc tắt">${ic(icon)}</button>`;
+
     if (dom === "light") {
-      const modes = a.supported_color_modes || [], k = a.color_temp_kelvin;
+      const modes = a.supported_color_modes || [], k = a.color_temp_kelvin, now = String(a.rgb_color || "");
       const dimmable = modes.some((m) => m !== "onoff"), color = modes.some((m) => ["hs", "rgb", "rgbw", "rgbww", "xy"].includes(m));
-      const now = String(a.rgb_color || "");
-      const tint = a.rgb_color && color && now !== "255,255,255" ? `rgb(${now})` : "#ffc93c";
-      return (dimmable ? tall("Độ sáng", "bri", on ? level : 0, 1, tint) : stage(dial(on ? 100 : 0, orb), on ? "Đang bật" : "Đã tắt"))
+      const lamp = `<div class="lamp" aria-hidden="true"><u></u><b></b><i></i></div>`;
+      return `<div class="hero h-light${on ? " on" : ""}">${lamp}${read(on ? (dimmable ? `${level}<small>%</small>` : "Bật") : "Tắt", dimmable ? "Độ sáng" : "Đèn", dimmable ? "bri" : "")}</div>`
+        + (dimmable ? box(range("bri", Math.max(1, on ? level : 1), 1, 100, "Độ sáng") + levels(level), "Độ sáng") : `<div class="h-mid">${orb}</div>`)
         + tabs([
           ["color", "Màu sắc", color ? `<div class="swatches">${["255,255,255", "255,180,90", "255,60,60", "255,140,0", "255,220,0", "60,220,90", "0,210,220", "50,110,255", "150,80,255", "255,70,180"]
             .map((c) => `<button class="${on && c === now ? "sel" : ""}" style="background:rgb(${c})" data-a="color" data-v="${c}" aria-label="Màu ${c}"></button>`).join("")}</div>` : ""],
-          ["white", "Nhiệt độ màu", modes.includes("color_temp") ? slider("Ấm ↔ Lạnh", "kelvin", k || 4000, a.min_color_temp_kelvin || 2700, a.max_color_temp_kelvin || 6500, on && k ? `${k} K` : "", "warm") : ""],
+          ["white", "Nhiệt độ màu", modes.includes("color_temp") ? range("kelvin", k || 4000, a.min_color_temp_kelvin || 2700, a.max_color_temp_kelvin || 6500, "Nhiệt độ màu", "warm") + `<div class="ends"><span>Ấm</span><b>${on && k ? k + " K" : ""}</b><span>Lạnh</span></div>` : ""],
           ["effect", "Hiệu ứng", (a.effect_list || []).length ? `<div class="chips">${a.effect_list.map((x) => `<button class="${x === a.effect ? "sel" : ""}" data-a="effect" data-v="${esc(x)}">${esc(x)}</button>`).join("")}</div>` : ""],
         ]);
     }
     if (dom === "fan") {
       const PRESET = { auto: "fan-auto", sleep: "power-sleep", nature: "leaf", natural: "leaf", smart: "brain" };
-      return (a.percentage != null || a.percentage_step ? tall("Tốc độ", "speed", on ? level : 0, 0, "#ffc93c") : stage(dial(on ? 100 : 0, orb), on ? "Đang bật" : "Đã tắt"))
+      const speed = a.percentage != null || a.percentage_step;
+      const blade = `<path d="M100 96C78 82 70 38 100 26C134 30 130 78 108 98Z"/>`;
+      const art = `<svg class="fanart" viewBox="0 0 200 200" aria-hidden="true"><circle class="cage" cx="100" cy="100" r="96"/><circle class="cage" cx="100" cy="100" r="84"/><g class="blades">${[0, 120, 240].map((r) => `<g transform="rotate(${r} 100 100)">${blade}</g>`).join("")}</g><circle class="hub" cx="100" cy="100" r="17"/></svg>`;
+      return `<div class="hero h-fan${on ? " on" : ""}${a.oscillating ? " osc" : ""}">${art}${read(on ? (speed ? `${level}<small>%</small>` : "Bật") : "Tắt", speed ? "Tốc độ" : "Quạt", speed ? "speed" : "")}</div>`
+        + (speed ? box(range("speed", on ? level : 0, 0, 100, "Tốc độ") + levels(level), "Tốc độ gió") : `<div class="h-mid">${orb}</div>`)
         + tabs([["mode", "Chế độ", acts((a.preset_modes || []).map((m) => act("preset", PRESET[m.toLowerCase()] || "fan", m, m === a.preset_mode, m)).join("")
           + (a.oscillating != null ? act("osc", "arrow-oscillating", "Quay", a.oscillating) : "")
           + (a.direction ? act("dir", a.direction === "reverse" ? "rotate-left" : "rotate-right", "Đổi chiều", a.direction === "reverse") : ""))]]);
     }
     if (dom === "climate") {
       const HVAC = { off: "power", cool: "snowflake", heat: "fire", dry: "water-percent", fan_only: "fan", auto: "autorenew", heat_cool: "sun-snowflake-variant" };
-      const tint = { cool: "#7cc6e6", heat: "#fb923c", dry: "#5eead4", fan_only: "#8bdc9b" }[s] || "#ffc93c";
       const t = a.temperature, lo = a.min_temp ?? 16, hi = a.max_temp ?? 30;
-      return `<div class="stage">${dial(t != null && on ? Math.max(2, ((t - lo) / (hi - lo)) * 100) : 0,
-          `<div class="temp-read"><small>${esc(MODE[s] || s)}</small><span class="big">${t != null ? t + "°" : "--"}</span><small>${a.current_temperature != null ? `Phòng ${a.current_temperature}°` : ""}</small></div>`, tint)}
-          <div class="temp-set"><button data-a="tdown" aria-label="Giảm nhiệt độ">${ic("mdi:minus")}</button><button data-a="tup" aria-label="Tăng nhiệt độ">${ic("mdi:plus")}</button></div></div>`
+      const pos = (v) => Math.min(100, Math.max(0, ((v - lo) / (hi - lo)) * 100));
+      const cur = a.current_temperature;
+      return `<div class="hero h-ac${on ? " on" : ""}"><div class="ac" aria-hidden="true"><i></i></div><div class="wind" aria-hidden="true"><i></i><i></i><i></i></div>
+          ${read(t != null ? `${t}<small>°C</small>` : "--", `${esc(MODE[s] || s)}${cur != null ? `, trong phòng ${cur}°` : ""}`, "temp")}</div>`
+        + box(`<div class="stepper"><button data-a="tdown" aria-label="Giảm nhiệt độ">${ic("mdi:minus")}</button>
+            <div class="ruler">${t != null ? `<input type="range" data-set="temp" min="${lo}" max="${hi}" step="${a.target_temp_step || 1}" value="${t}" style="--n:${pos(t) / 100}" aria-label="Nhiệt độ đặt">` : ""}<div class="ends"><span>${lo}°</span><span>${hi}°</span></div></div>
+            <button data-a="tup" aria-label="Tăng nhiệt độ">${ic("mdi:plus")}</button></div>`, "Nhiệt độ đặt")
         + tabs([
           ["mode", "Chế độ", acts((a.hvac_modes || []).map((m) => act("mode", HVAC[m] || "air-conditioner", MODE[m] || m, m === s, m)).join(""))],
           ["fan", "Tốc độ gió", acts((a.fan_modes || []).map((m) => act("fanmode", "fan", m, m === a.fan_mode, m)).join(""))],
@@ -369,15 +425,22 @@ class ScreenHubHome extends HTMLElement {
     }
     if (dom === "cover") {
       const p = a.current_position, closed = p != null ? 100 - p : on ? 0 : 100, move = (a.supported_features || 0) & 4;
-      return `<div class="stage"><div class="read"><strong data-out="pos">${p != null ? `${p}<small>%</small>` : on ? "Đang mở" : "Đã đóng"}</strong><span>${s === "opening" ? "Đang mở…" : s === "closing" ? "Đang đóng…" : p != null ? "Độ mở" : ""}</span></div>
-          <div class="window"><i style="height:${closed}%"></i>${move ? `<input type="range" data-set="pos" min="0" max="100" value="${p ?? 0}" aria-label="Vị trí">` : ""}</div>
-          ${move ? `<span>Kéo lên hoặc xuống để chỉnh</span>` : ""}</div>`
-        + sheet(acts(act("copen", "arrow-up", "Mở") + act("cstop", "stop", "Dừng") + act("cclose", "arrow-down", "Đóng")));
+      const curtain = this._coverKind(d) === "curtain", style = d.cover_style;
+      const side = style === "curtain_left" ? "left" : style === "curtain_right" ? "right" : "both";
+      const inp = move ? `<input type="range" data-set="pos" min="0" max="100" value="${p ?? 0}" aria-label="Vị trí">` : "";
+      const art = curtain
+        ? `<div class="curtain ${side}" style="--closed:${closed}">${side !== "right" ? "<b></b>" : ""}${side !== "left" ? "<b></b>" : ""}${inp}</div>`
+        : `<div class="window" style="--closed:${closed}"><i></i>${inp}</div>`;
+      const hint = !move ? "" : !curtain ? "Kéo lên hoặc xuống trên hình" : side === "left" ? "Kéo sang trái để mở" : side === "right" ? "Kéo sang phải để mở" : "Kéo ngang trên hình";
+      return `<div class="hero h-cover">${read(p != null ? `${p}<small>%</small>` : on ? "Mở" : "Đóng", s === "opening" ? "Đang mở…" : s === "closing" ? "Đang đóng…" : "Độ mở", "pos")}${art}<p>${hint}</p></div>`
+        + (move ? box(`<div class="levels">${[25, 50, 75].map((v) => `<button class="${p === v ? "sel" : ""}" data-a="cpos" data-v="${v}">Mở ${v}%</button>`).join("")}</div>`, "Vị trí nhanh") : "")
+        + box(acts(act("copen", curtain ? "arrow-expand-horizontal" : "arrow-up", "Mở") + act("cstop", "stop", "Dừng") + act("cclose", curtain ? "arrow-collapse-horizontal" : "arrow-down", "Đóng")));
     }
     const vol = a.volume_level != null ? Math.round(a.volume_level * 100) : null;
-    return stage(a.entity_picture ? `<img class="art" src="${esc(a.entity_picture)}" alt="">` : `<div class="art disc${on ? " spin" : ""}">${ic(icon)}</div>`, esc(a.media_title || (on ? "Đang phát" : "Sẵn sàng")), esc(a.media_artist || ""))
-      + sheet(`<section><div class="transport"><button data-a="prev" aria-label="Bài trước">${ic("mdi:skip-previous")}</button><button class="main" data-a="play" aria-label="${on ? "Tạm dừng" : "Phát"}">${ic(on ? "mdi:pause" : "mdi:play")}</button><button data-a="next" aria-label="Bài sau">${ic("mdi:skip-next")}</button></div></section>`
-      + (vol != null ? `<section><h3>Âm lượng<span>${a.is_volume_muted ? "Đã tắt tiếng" : vol + "%"}</span></h3><div class="vol"><button class="round${a.is_volume_muted ? " sel" : ""}" data-a="mute" aria-label="Tắt tiếng">${ic(a.is_volume_muted ? "mdi:volume-off" : "mdi:volume-high")}</button><input type="range" data-set="vol" min="0" max="100" value="${vol}" style="--n:${vol / 100}" aria-label="Âm lượng"></div></section>` : ""));
+    const disc = `<div class="deck"><div class="vinyl${on ? " spin" : ""}">${a.entity_picture ? `<img src="${esc(a.entity_picture)}" alt="">` : `<em>${ic(icon)}</em>`}</div><i class="needle"></i></div>`;
+    return `<div class="hero h-media${on ? " on" : ""}">${disc}<div class="eq" aria-hidden="true">${"<i></i>".repeat(13)}</div><div class="track2"><strong>${esc(a.media_title || (on ? "Đang phát" : "Sẵn sàng"))}</strong><span>${esc(a.media_artist || "")}</span></div></div>`
+      + box(`<div class="transport"><button data-a="prev" aria-label="Bài trước">${ic("mdi:skip-previous")}</button><button class="main" data-a="play" aria-label="${on ? "Tạm dừng" : "Phát"}">${ic(on ? "mdi:pause" : "mdi:play")}</button><button data-a="next" aria-label="Bài sau">${ic("mdi:skip-next")}</button></div>`)
+      + (vol != null ? box(`<div class="vol"><button class="round${a.is_volume_muted ? " sel" : ""}" data-a="mute" aria-label="Tắt tiếng">${ic(a.is_volume_muted ? "mdi:volume-off" : "mdi:volume-high")}</button>${range("vol", vol, 0, 100, "Âm lượng")}</div>`, "Âm lượng", a.is_volume_muted ? "Đã tắt tiếng" : vol + "%") : "");
   }
   _arm(key) {
     if (this.armed === key) { this.armed = null; return true; }
@@ -421,12 +484,15 @@ class ScreenHubHome extends HTMLElement {
     if (act === "fanmode") return this._call("climate", "set_fan_mode", { ...d, fan_mode: v });
     if (act === "swing") return this._call("climate", "set_swing_mode", { ...d, swing_mode: v });
     if (act === "mute") return this._call("media_player", "volume_mute", { ...d, is_volume_muted: !st.attributes.is_volume_muted });
+    if (act === "aen") return this._call("automation", st.state === "on" ? "turn_off" : "turn_on", d);
+    if (act === "level") return dom === "fan" ? this._call("fan", "set_percentage", { ...d, percentage: +el.dataset.v }) : this._call("light", "turn_on", { ...d, brightness_pct: +el.dataset.v });
     if (act === "tap" || act === "quick") {
       if (dom === "lock") { if (st.state !== "locked") this._call("lock", "lock", d); else if (this._arm(id)) this._call("lock", "unlock", d); return; }
-      if (dom === "scene" || dom === "script") { this._call(dom, "turn_on", d); return this._toast("Đã gửi lệnh"); }
-      if (dom.endsWith("button")) { this._call(dom, "press", d); return this._toast("Đã gửi lệnh"); }
+      if (dom === "scene" || dom === "script") { this._call(dom, "turn_on", d); return; }
+      if (dom.endsWith("button")) { this._call(dom, "press", d); return; }
       return this._call("homeassistant", "toggle", d);
     }
+    if (act === "cpos") return this._call("cover", "set_cover_position", { ...d, position: +v });
     const svc = { copen: "open_cover", cstop: "stop_cover", cclose: "close_cover" }[act];
     if (svc) return this._call("cover", svc, d);
     const media = { prev: "media_previous_track", play: "media_play_pause", next: "media_next_track" }[act];
@@ -445,6 +511,7 @@ class ScreenHubHome extends HTMLElement {
     if (el.dataset.set === "pos") this._call("cover", "set_cover_position", { entity_id, position: +el.value });
     else if (el.dataset.set === "bri") this._call("light", "turn_on", { entity_id, brightness_pct: +el.value });
     else if (el.dataset.set === "kelvin") this._call("light", "turn_on", { entity_id, color_temp_kelvin: +el.value });
+    else if (el.dataset.set === "temp") this._call("climate", "set_temperature", { entity_id, temperature: +el.value });
     else if (el.dataset.set === "speed") this._call("fan", "set_percentage", { entity_id, percentage: +el.value });
     else this._call("media_player", "volume_set", { entity_id, volume_level: el.value / 100 });
   }
@@ -537,9 +604,10 @@ Object.assign(ScreenHubHome.prototype, {
     if (this.role) return this._sensorList(q);
     q = q.toLowerCase();
     const ok = /^(light|switch|fan|input_boolean|automation|lock|cover|climate|media_player|scene|script|button|input_button|sensor|binary_sensor|weather)\./;
+    const used = new Set(this._floors.flatMap((f) => f.rooms.flatMap((r) => r.devices.map((d) => d.entity_id))));
     this.shadowRoot.querySelector(".list").innerHTML = Object.values(this._h.states)
-      .filter((s) => ok.test(s.entity_id) && `${s.entity_id} ${s.attributes.friendly_name}`.toLowerCase().includes(q)).slice(0, 60)
-      .map((s) => `<button data-a="pick" data-e="${esc(s.entity_id)}"><b>${esc(s.attributes.friendly_name || s.entity_id)}</b><em>${esc(s.entity_id)}</em></button>`).join("");
+      .filter((s) => ok.test(s.entity_id) && !used.has(s.entity_id) && `${s.entity_id} ${s.attributes.friendly_name}`.toLowerCase().includes(q)).slice(0, 60)
+      .map((s) => `<button data-a="pick" data-e="${esc(s.entity_id)}"><b>${esc(s.attributes.friendly_name || s.entity_id)}</b><em>${esc(s.entity_id)}</em></button>`).join("") || `<p class="note">${q ? "Không tìm thấy, hoặc thiết bị đã được thêm" : "Tất cả thiết bị đã được thêm"}</p>`;
   },
   _editor(el) {
     const a = el.dataset.a, rooms = this._floors[this.floor]?.rooms || [];
@@ -580,7 +648,7 @@ Object.assign(ScreenHubHome.prototype, {
       delroom: () => { if (confirm(`Xóa phòng "${room.name}"?`)) { rooms.splice(ri, 1); done(); } },
       upr: () => { if (ri) { [rooms[ri - 1], rooms[ri]] = [room, rooms[ri - 1]]; delete room.rp; delete rooms[ri].rp; done(); } },
       add: () => { this.role = null; this.target = room; this._open(`<h3>Thêm thiết bị</h3><div class="bar"><button data-a="newsolar">+ Inverter (NLMT)</button><button data-a="newenergy">+ Biểu đồ ĐNTT</button></div><input class="f" data-q placeholder="Tìm theo tên hoặc entity"><div class="list"></div><div class="bar end"><button data-a="x">Đóng</button></div>`); this._list(); },
-      pick: () => { this.target.devices.push({ entity_id: el.dataset.e }); el.remove(); done(); this._toast("Đã thêm"); },
+      pick: () => { this.target.devices.push({ entity_id: el.dataset.e }); el.remove(); done(); },
       del: () => { room.devices.splice(+card.dataset.d, 1); done(); },
       dev: async () => {
         const d = room.devices[+card.dataset.d];
@@ -588,8 +656,31 @@ Object.assign(ScreenHubHome.prototype, {
         this.icons ||= await this._h.callWS({ type: "screen_hub/icons" });
         this.pick = d.icon || "";
         const list = this.icons.icons || this.icons;
-        this._ask("Đổi tên, icon", `<input class="f" maxlength="24" placeholder="Tên mặc định" value="${esc(d.name)}"><div class="icons">${list.map((i) => `<button class="${i.name === this.pick ? "on" : ""}" data-a="icon" data-v="${i.name}" aria-label="${i.name}">${ic(i.name)}</button>`).join("")}</div>`,
-          () => { d.name = this.shadowRoot.querySelector(".f").value.trim(); d.icon = this.pick; });
+        this.kind = null;
+        const cover = d.entity_id.startsWith("cover.");
+        const kinds = cover ? `<p class="note">Loại thiết bị</p><div class="kinds">${[["curtain", "curtains", "Rèm"], ["roller", "window-shutter", "Cửa cuốn"]]
+          .map(([k, i, label]) => `<button class="${this._coverKind(d) === k ? "on" : ""}" data-a="ckind" data-v="${k}">${ic("mdi:" + i)}${label}</button>`).join("")}</div>
+          ${this._styleDrop(d)}` : "";
+        this._ask(cover ? "Tên, loại, icon" : "Đổi tên, icon", `${kinds}<input class="f" maxlength="24" placeholder="Tên mặc định" value="${esc(d.name)}"><div class="icons">${list.map((i) => `<button class="${i.name === this.pick ? "on" : ""}" data-a="icon" data-v="${i.name}" aria-label="${i.name}">${ic(i.name)}</button>`).join("")}</div>`,
+          () => {
+            d.name = this.shadowRoot.querySelector(".f").value.trim(); d.icon = this.pick;
+            if (this.kind) d.cover_style = this.kind;
+          });
+      },
+      ckind: () => {
+        el.parentNode.querySelector(".on")?.classList.remove("on"); el.classList.add("on");
+        const styles = this.shadowRoot.querySelector(".styles");
+        styles.hidden = el.dataset.v !== "curtain";
+        this.kind = styles.hidden ? "roller" : styles.querySelector(".drop").dataset.v;
+      },
+      sdrop: () => { const menu = el.nextElementSibling; menu.hidden = !menu.hidden; el.setAttribute("aria-expanded", !menu.hidden); },
+      cstyle: () => {
+        this.kind = el.dataset.v;
+        const menu = el.parentNode, drop = menu.previousElementSibling;
+        for (const o of menu.children) o.setAttribute("aria-selected", o === el);
+        drop.dataset.v = el.dataset.v; drop.setAttribute("aria-expanded", "false"); menu.hidden = true;
+        drop.querySelector(".mini").className = el.querySelector(".mini").className;
+        drop.querySelector("span").textContent = el.querySelector("span").textContent;
       },
       icon: () => { this.pick = el.dataset.v; el.parentNode.querySelector(".on")?.classList.remove("on"); el.classList.add("on"); },
     };
@@ -613,12 +704,12 @@ Object.assign(ScreenHubHome.prototype, {
   async _save() {
     try {
       const r = await this._h.callWS({ type: "screen_hub/dash/set", layout: this.layout });
-      this.layout = r.layout; this.edit = false; this._toast("Đã lưu");
+      this.layout = r.layout; this.edit = false;
     } catch (e) { this._toast("Lỗi: " + (e.message || e.code)); }
     this._last = ""; this._render();
   },
 });
-const CSS = `
+let CSS = `
 :host{--plum:#3a2030;--ink:#2a1b22;--cream:#f4ecd8;--amber:#ffc93c;--dim:#c9b3bb;--glass:#ffffff17;--glass2:#ffffff29;--edge:#ffffff30;--primary-background-color:#2a1520;--card-background-color:#f4ecd8;--primary-text-color:#2a1b22;--secondary-background-color:#e8dcc2;--divider-color:#d9c8ab;display:block;min-height:100vh;color:#fff;font-family:"Plus Jakarta Sans",Roboto,system-ui,sans-serif;-webkit-tap-highlight-color:transparent;isolation:isolate}
 :host::before{content:"";position:fixed;inset:0;z-index:-1;background:radial-gradient(ellipse 120% 60% at 50% 34%,#7a4655 0%,#4a2635 58%,#2a1520 100%)}
 main{max-width:720px;margin:auto;padding:0 16px calc(104px + env(safe-area-inset-bottom))}main>div{display:contents}
@@ -642,6 +733,15 @@ nav button.on{background:var(--cream);color:var(--ink);font-weight:600}
 .dock button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:52px;background:transparent;color:var(--dim);border-radius:26px}
 .dock span{max-width:100%;font-size:11px;overflow:hidden;text-overflow:ellipsis}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+/* thẻ tự động hóa */
+.arow{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.auto .tx b{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.auto.live .ico{background:var(--amber);color:var(--ink)}.auto:not(.live) .tx{opacity:.6}
+.sw{position:relative;flex:none;width:60px;height:44px;padding:0;background:transparent}
+.sw::before{content:"";position:absolute;left:3px;right:3px;top:7px;height:30px;border-radius:999px;background:#ffffff26;box-shadow:inset 0 0 0 1px var(--edge)}
+.sw i{position:absolute;left:7px;top:11px;width:22px;height:22px;border-radius:50%;background:var(--cream);transition:left .2s}
+.sw.on::before{background:var(--amber);box-shadow:none}.sw.on i{left:31px;background:#fff}
+.card.auto .sw{display:none}
 .tile{position:relative;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;gap:12px;min-width:0;min-height:112px;box-sizing:border-box;padding:12px 14px;border-radius:26px;background:var(--glass);box-shadow:inset 0 0 0 1px #ffffff1f}
 .tile.on{background:var(--cream);color:var(--ink);box-shadow:none}.na{opacity:.45}
 .tap{cursor:pointer;touch-action:pan-y;user-select:none}.tap:active{transform:scale(.98)}
@@ -670,10 +770,13 @@ h2{display:flex;align-items:center;justify-content:space-between;gap:8px;font-si
 .pickrow{display:flex;gap:6px;margin-top:8px}.mi2{flex:1;min-width:0;text-align:left;padding:6px 16px;border-radius:18px}
 .empty{text-align:center;padding:32px 12px;color:var(--dim)}.note{font-size:13px;opacity:.7;margin:10px 0 0}.center{text-align:center}
 /* màn hình chi tiết */
-.view{position:fixed;inset:0;z-index:5;overflow:auto;display:flex;flex-direction:column;box-sizing:border-box;padding:0 16px calc(16px + env(safe-area-inset-bottom));background:radial-gradient(ellipse 120% 55% at 50% 30%,#7a4655 0%,#4a2635 58%,#2a1520 100%)}
+.view{position:fixed;inset:0;z-index:5;overflow:auto;display:flex;flex-direction:column;box-sizing:border-box;padding:0 16px calc(16px + env(safe-area-inset-bottom));background:linear-gradient(#3a2030,#1a0e15)}
+.view{background:radial-gradient(circle at 50% 38%,color-mix(in srgb,var(--accent) 34%,transparent) 0,transparent 58%),linear-gradient(#3a2030,#1a0e15)}
+/* bảng điều khiển gắn sát đáy */
+.panel>.card-box:last-child{margin:0 -16px calc(-16px - env(safe-area-inset-bottom));padding:20px 20px calc(22px + env(safe-area-inset-bottom));border-radius:36px 36px 0 0;background:#ffffff12;box-shadow:inset 0 1px 0 #ffffff2e,0 -12px 36px #0003}
 .view header{display:grid;grid-template-columns:44px 1fr 44px;gap:10px;width:100%;max-width:520px;margin:0 auto;flex:none}
 .ttl{min-width:0;text-align:center}.ttl .title{display:block;font-size:18px}.ttl small{display:block;font-size:12px;color:var(--dim)}
-.pwr.on{background:var(--amber);color:var(--ink);box-shadow:none}
+.pwr.on{background:var(--accent);color:var(--ink);box-shadow:none}
 .panel{flex:1 0 auto;display:flex;flex-direction:column;gap:12px;width:100%;max-width:520px;margin:0 auto}
 .stage{flex:1 0 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:12px 0;text-align:center}
 .stage>strong{font-size:30px;font-weight:300}.stage>span{font-size:13px;color:var(--dim)}
@@ -681,33 +784,55 @@ h2{display:flex;align-items:center;justify-content:space-between;gap:8px;font-si
 .card-box section+section{margin-top:16px;padding-top:14px;border-top:1px solid #ffffff17}
 .ctrl h3{display:flex;justify-content:space-between;margin:0 4px 10px;font-size:13px;font-weight:400;color:var(--dim)}
 .dial{position:relative;width:min(68vw,252px,30vh);min-width:190px;aspect-ratio:1;margin-bottom:4px}.dial>svg{width:100%;height:100%;transform:rotate(135deg)}
-.dial>svg circle{fill:none;stroke-width:9;stroke-linecap:round;stroke:#ffc93c}.dial>svg .track{stroke:#ffffff1f;stroke-dasharray:75 100}
+.dial>svg{overflow:visible}.dial>svg circle{fill:none;stroke-width:10;stroke-linecap:round}.dial>svg .track{stroke:#ffffff1c;stroke-dasharray:75 100}
+.dial>svg .arc{stroke:var(--accent);filter:drop-shadow(0 0 6px var(--accent))}.dial>svg .knob{fill:#fff;stroke:var(--accent);stroke-width:4}
+.dial>svg .ticks{stroke:#ffffff45;stroke-width:6;stroke-linecap:butt;stroke-dasharray:1 8.69;stroke-dashoffset:.5;clip-path:polygon(0 0,100% 0,100% 50%,50% 50%,50% 100%,0 100%)}
 .core{position:absolute;inset:0;display:grid;place-items:center}
 .power{display:grid;place-items:center;width:66%;aspect-ratio:1;border-radius:50%;background:var(--glass);box-shadow:inset 0 0 0 1px var(--edge)}
-.power.on{background:var(--amber);color:var(--ink);box-shadow:0 0 44px #ffc93c70}.power ha-icon{transform:scale(2.6)}
+.power.on{background:var(--accent);color:var(--ink);box-shadow:0 0 52px var(--accent)}.power ha-icon{transform:scale(2.6)}
 .temp-read{display:flex;flex-direction:column;align-items:center}.temp-read small{font-size:13px;color:var(--dim)}.big{font-size:68px;line-height:1.2;font-weight:200}
 .temp-set{display:flex;gap:44px;margin-top:-46px;position:relative}.temp-set button{display:grid;place-items:center;width:60px;height:60px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--edge)}
 .window{position:relative;width:200px;height:clamp(220px,38vh,310px);overflow:hidden;border-radius:18px;border:8px solid var(--cream);background:linear-gradient(#8ecbe8,#dff1f8)}
 .window input[type=range]{position:absolute;left:50%;top:50%;width:clamp(220px,38vh,310px);height:200px;margin:0;opacity:0;transform:translate(-50%,-50%) rotate(-90deg)}
 .window input[type=range]::-webkit-slider-thumb{width:24px;height:200px}
-.window i{pointer-events:none;border-bottom:6px solid var(--cream);box-sizing:border-box;position:absolute;left:0;right:0;top:0;background:repeating-linear-gradient(#7a5563 0 14px,#5d3d4b 14px 17px);transition:height .4s}
+.window i{height:calc(var(--closed) * 1%);pointer-events:none;border-bottom:6px solid var(--cream);box-sizing:border-box;position:absolute;left:0;right:0;top:0;background:repeating-linear-gradient(#7a5563 0 14px,#5d3d4b 14px 17px);transition:height .4s}
 .art{width:200px;height:200px;object-fit:cover;border-radius:50%;box-shadow:0 0 0 10px #ffffff0f,0 16px 40px #0006;margin-bottom:18px}
 .disc{display:grid;place-items:center;background:repeating-radial-gradient(circle,#2a1520 0 3px,#3a2030 3px 6px)}.disc ha-icon{transform:scale(2.6);color:var(--cream)}
 .transport{display:flex;align-items:center;justify-content:center;gap:28px}.transport button{display:grid;place-items:center;width:56px;height:56px;border-radius:50%;background:var(--glass)}
 .transport .main{width:76px;height:76px;background:var(--cream);color:var(--ink)}.transport .main ha-icon{transform:scale(1.5)}
-.vol{display:flex;align-items:center;gap:10px}.vol .sel{background:var(--cream);color:var(--ink)}
+.vol input{--amber:var(--accent)}.vol{display:flex;align-items:center;gap:10px}.vol .sel{background:var(--cream);color:var(--ink)}
 input[type=range]{--n:0;-webkit-appearance:none;appearance:none;width:100%;height:52px;margin:0;border-radius:999px;background:linear-gradient(90deg,var(--amber) calc(26px + (100% - 52px) * var(--n)),var(--glass) calc(26px + (100% - 52px) * var(--n)));cursor:pointer;touch-action:none}
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;box-sizing:border-box;width:52px;height:52px;border:5px solid var(--amber);border-radius:50%;background:var(--cream);box-shadow:0 2px 8px #0007}
 input[type=range]::-moz-range-thumb{box-sizing:border-box;width:52px;height:52px;border:5px solid var(--amber);border-radius:50%;background:var(--cream)}
 .stage .read strong{display:block;font-size:56px;line-height:1.15;font-weight:200;font-variant-numeric:tabular-nums}.read small{margin-left:4px;font-size:22px;color:var(--dim)}.read>span{font-size:13px;color:var(--dim)}
 .read{margin-bottom:12px}
-.vs{--w:136px;--h:clamp(220px,40vh,340px);position:relative;width:var(--w);height:var(--h);flex:none}
-.vs input[type=range]{position:absolute;left:50%;top:50%;width:var(--h);height:var(--w);margin:0;border-radius:46px;transform:translate(-50%,-50%) rotate(-90deg);background:linear-gradient(90deg,var(--c) calc(22px + (100% - 44px) * var(--n)),#ffffff17 calc(22px + (100% - 44px) * var(--n)));box-shadow:inset 0 0 0 1px #ffffff26,0 18px 40px #0004}
+.vs{--w:148px;--h:clamp(200px,37vh,340px);position:relative;width:var(--w);height:var(--h);flex:none}
+.vs input[type=range]{position:absolute;left:50%;top:50%;width:var(--h);height:var(--w);margin:0;border-radius:46px;transform:translate(-50%,-50%) rotate(-90deg);background:linear-gradient(90deg,var(--c) calc(22px + (100% - 44px) * var(--n)),#ffffff17 calc(22px + (100% - 44px) * var(--n)));box-shadow:inset 0 0 0 1px #ffffff2e,0 22px 54px #0006}
 .vs input[type=range]::-webkit-slider-thumb{width:44px;height:var(--w);border:0;border-radius:0;box-shadow:none;background:linear-gradient(90deg,transparent 9px,#2a1b2288 9px 15px,transparent 15px) center/100% 34% no-repeat}
 .vs input[type=range]::-moz-range-thumb{width:44px;height:var(--w);border:0;border-radius:0;background:linear-gradient(90deg,transparent 9px,#2a1b2288 9px 15px,transparent 15px) center/100% 34% no-repeat}
 .vs i{position:absolute;left:0;right:0;bottom:30px;display:flex;justify-content:center;pointer-events:none;color:#fff;filter:drop-shadow(0 1px 3px #000a)}.vs i ha-icon{transform:scale(1.5)}
 .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:4px;margin-bottom:14px;padding:4px;border-radius:999px;background:#2a152080}
 .seg button{min-width:0;padding:0 6px;background:transparent;font-size:13px;white-space:nowrap;color:var(--dim)}.seg button.on{background:var(--cream);color:var(--ink);font-weight:600}
+.levels{display:flex;gap:8px;margin-top:16px}.levels button{min-width:58px;padding:0 6px;font-size:13px;box-shadow:inset 0 0 0 1px var(--edge)}.levels .sel{background:var(--cream);color:var(--ink);font-weight:600;box-shadow:none}
+.stage .art{width:min(62vw,250px,34vh);height:min(62vw,250px,34vh);box-shadow:0 0 0 12px #ffffff0d,0 0 70px color-mix(in srgb,var(--accent) 55%,transparent)}
+/* rèm vải: thanh treo phía trên, hai tấm (hoặc một tấm) thu về mép khi mở */
+.curtain{position:relative;width:min(100%,300px);height:clamp(220px,36vh,300px);flex:none;border-radius:8px 8px 18px 18px;background:linear-gradient(#8ecbe8,#dff1f8);box-shadow:0 22px 50px #0005}
+.curtain::before{content:"";position:absolute;left:-10px;right:-10px;top:-8px;height:12px;border-radius:999px;background:var(--cream);z-index:1}
+.curtain b{position:absolute;top:0;bottom:0;border-radius:0 0 16px 16px;pointer-events:none;transition:width .3s;background:repeating-linear-gradient(90deg,#8d5f70 0,#b07e8f 9px,#6f4555 20px,#8d5f70 26px)}
+.curtain.both b{width:calc(9% + var(--closed) * .41%)}.curtain.left b,.curtain.right b{width:calc(14% + var(--closed) * .86%)}
+.curtain b:first-of-type{left:0}.curtain.both b:last-of-type,.curtain.right b{left:auto;right:0}
+.curtain input[type=range]{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0}.curtain input[type=range]::-webkit-slider-thumb{width:24px;height:200px}
+.curtain.left input{direction:rtl}
+/* chọn loại trong hộp chỉnh sửa */
+.styles{position:relative;margin:0 0 12px}.styles p{margin:0 0 4px}
+.drop,.menu button{display:flex;align-items:center;gap:12px;width:100%;min-height:48px;padding:6px 14px;text-align:left}.drop span,.menu span{flex:1}
+.drop{border-radius:16px;box-shadow:inset 0 0 0 1px var(--divider-color)}
+.menu{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:2;padding:4px;border-radius:16px;background:#fff;box-shadow:0 8px 24px #0003}.menu[hidden],.styles[hidden]{display:none}
+.menu button{border-radius:12px;background:transparent}.menu button[aria-selected=true]{background:var(--ink);color:var(--cream)}
+/* hình thu nhỏ của từng kiểu rèm */
+.mini{flex:none;width:34px;height:24px;border-radius:4px;border-top:3px solid currentColor;background:linear-gradient(90deg,#b07e8f 30%,#8ecbe8 30% 70%,#b07e8f 70%)}
+.mini.left{background:linear-gradient(90deg,#b07e8f 55%,#8ecbe8 55%)}.mini.right{background:linear-gradient(90deg,#8ecbe8 45%,#b07e8f 45%)}
+.kinds{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 12px}.kinds button{display:flex;align-items:center;justify-content:center;gap:8px;box-shadow:inset 0 0 0 1px var(--divider-color)}.kinds button.on{background:var(--ink);color:var(--cream)}
 input.warm{background:linear-gradient(90deg,#ffb257,#fff4e0,#cfe4ff)}
 .acts{display:grid;grid-template-columns:repeat(auto-fit,minmax(64px,1fr));gap:8px}
 .act{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-width:0;min-height:68px;padding:8px 2px;border-radius:22px}
@@ -723,19 +848,365 @@ input.warm{background:linear-gradient(90deg,#ffb257,#fff4e0,#cfe4ff)}
 .chart i{width:100%;min-height:2px;border-radius:3px 3px 0 0;background:var(--amber);opacity:.45}.chart .on{background:#ffffff17}.chart .on i{opacity:1}
 .tip{position:absolute;white-space:nowrap;background:var(--cream);color:var(--ink);font-size:12px;font-weight:600;padding:5px 10px;border-radius:999px;pointer-events:none}
 .axis{position:relative;height:14px;margin-top:6px;font-size:10px;color:var(--dim)}.axis span{position:absolute;transform:translateX(-50%)}
-/* NLMT: 2 thẻ trên, bộ biến tần ở giữa, 2 thẻ dưới */
-.sun-panel{justify-content:center;padding:8px 0}.flow{display:grid;grid-template-columns:1fr 1fr;column-gap:12px}
-.node{display:flex;flex-direction:column;min-width:0;padding:14px 12px;border-radius:28px;background:#ffffff12;box-shadow:inset 0 0 0 1px #ffffff1f}
-.nh{display:flex;align-items:center;gap:8px}.nh em{font-size:12px;color:var(--dim);opacity:1;min-width:0}
-.node i{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:50%;color:var(--ink);font-style:normal}
-.node>b{margin-top:10px;font-size:26px;font-weight:300;white-space:nowrap}.node dl{margin:6px 0 0}.node dl:empty{display:none}
-.node dl div{display:flex;justify-content:space-between;gap:6px;padding:5px 0;border-top:1px solid #ffffff17;font-size:11px;white-space:nowrap}.node dt{color:var(--dim)}.node dd{margin:0;font-weight:600}
-.sun i{background:var(--amber)}.house i{background:var(--cream)}.bat i{background:#8bdc9b}.net i{background:#7cc6e6}
-.link{grid-column:1/-1;position:relative;height:104px}.link>svg{width:100%;height:100%;display:block}
-.link>svg path{fill:none;stroke:#fff3;stroke-width:3;stroke-linecap:round;vector-effect:non-scaling-stroke}
-.link>svg path.live{stroke:#ffffffb0;stroke-width:4;stroke-dasharray:.1 11;animation:flow 1s linear infinite}.link>svg path.back{animation-direction:reverse}
-@keyframes flow{to{stroke-dashoffset:-11.1}}@media (prefers-reduced-motion:reduce){.link>svg path.live{animation:none}.window i{transition:none}}
-.hub{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:var(--cream);color:var(--ink);box-shadow:0 0 0 8px #ffffff12}.hub ha-icon{transform:scale(1.4)}
-.temp{position:absolute;left:50%;top:calc(50% + 34px);transform:translateX(-50%);background:#2a1520;border-radius:999px;padding:1px 10px;font-size:11px;white-space:nowrap}
-.toast{position:fixed;left:16px;right:16px;bottom:calc(96px + env(safe-area-inset-bottom));background:var(--cream);color:var(--ink);padding:12px;border-radius:999px;text-align:center;opacity:0;pointer-events:none;z-index:7}.toast.show{opacity:1}`;
+/* NLMT: sơ đồ dòng năng lượng quanh biến tần */
+.sun-panel .stage{padding:4px 0 8px}
+.self{margin:0 0 6px;padding:6px 16px;border-radius:999px;background:#ffffff14;font-size:13px;color:var(--dim)}.self b{display:inline;font-size:15px;color:var(--amber)}
+.orbit{position:relative;width:min(100%,340px,42vh);min-width:290px;aspect-ratio:328/388;flex:none}
+.orbit>svg{position:absolute;inset:0;width:100%;height:100%}.orbit>svg path{fill:none;stroke-linecap:round}
+.orbit>svg .base{stroke:#ffffff24;stroke-width:3}.orbit>svg .run{stroke-width:6;stroke-dasharray:.1 12;animation:flow 1s linear infinite}.orbit>svg .run.back{animation-direction:reverse}
+@keyframes flow{to{stroke-dashoffset:-12.1}}@media (prefers-reduced-motion:reduce){.orbit>svg .run{animation:none}.window i{transition:none}}
+.orb{position:absolute;width:31.7%;aspect-ratio:1;box-sizing:border-box;padding:4px;border-radius:50%;background:#ffffff24}
+.orb.live{background:conic-gradient(var(--o) var(--f),#ffffff24 0);box-shadow:0 0 34px -6px var(--o)}
+.orb>div{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;width:100%;height:100%;border-radius:50%;background:#321b27}
+.orb ha-icon{color:var(--o)}.orb b{font-size:17px;white-space:nowrap}.orb em{font-size:11px;white-space:nowrap}
+.sun{--o:#ffc93c;left:34.15%;top:1%}.net{--o:#6fc3ea;left:0;top:37.3%}.house{--o:#f4ecd8;right:0;top:37.3%}.bat{--o:#8bdc9b;left:34.15%;bottom:1%}
+.core-inv{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;place-items:center;width:17%;aspect-ratio:1;border-radius:18px;background:var(--cream);color:var(--ink)}
+.core-inv small{position:absolute;left:calc(100% + 4px);bottom:calc(100% - 4px);font-size:11px;color:var(--dim);white-space:nowrap}
+.sun-panel dl{display:grid;gap:8px;margin:0}
+.sun-panel dl div{min-width:0}.sun-panel dt{font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sun-panel dd{margin:2px 0 0;font-size:18px;white-space:nowrap}.sun-panel dd small{margin-left:3px;font-size:11px;color:var(--dim)}
+.sun-panel .today{grid-template-columns:repeat(3,1fr)}.today div{padding:10px 10px 10px 12px;border-radius:18px;background:#ffffff10;box-shadow:inset 3px 0 0 var(--k)}
+.sun-panel .tech{grid-template-columns:1fr 1fr;column-gap:16px}.sun-panel .tech div{display:flex;justify-content:space-between;align-items:baseline;gap:6px;padding-bottom:6px;border-bottom:1px solid #ffffff17}.sun-panel .tech dd{font-size:13px;font-weight:600}
+.toast{position:fixed;left:16px;right:16px;top:calc(12px + env(safe-area-inset-top));background:var(--cream);color:var(--ink);padding:12px;border-radius:999px;text-align:center;opacity:0;pointer-events:none;z-index:7}.toast.show{opacity:1}
+/* ===== giao diện điều khiển: cùng tông mận, kính mờ, kem và vàng với trang chính ===== */
+.view.v2{color:#fff;padding-left:16px;padding-right:16px;background:radial-gradient(circle at 50% 30%,color-mix(in srgb,var(--accent) calc(var(--lv) * 24%),transparent),transparent 55%),radial-gradient(ellipse 120% 60% at 50% 34%,#7a4655 0%,#4a2635 58%,#2a1520 100%)}
+.v2 .round{background:var(--glass);box-shadow:inset 0 0 0 1px var(--edge)}
+.v2 .pwr.on{background:var(--amber);color:var(--ink);box-shadow:none}
+.v2 .ttl .title{font-weight:400;font-size:19px}
+.v2 .panel{gap:10px}
+.hero{position:relative;flex:1 0 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:8px 0;text-align:center}
+.h-read strong{display:block;font-size:72px;line-height:1;font-weight:200;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.h-read small{font-size:24px;font-weight:300;margin-left:3px;color:var(--dim)}.h-read span{display:block;margin-top:4px;font-size:14px;color:var(--dim)}
+.box2{padding:16px;border-radius:26px;background:var(--glass);box-shadow:inset 0 0 0 1px #ffffff1f}
+.v2 .box2 h3{display:flex;justify-content:space-between;margin:0 4px 12px;font-size:14px;font-weight:600}.v2 .box2 h3 span{font-weight:400;color:var(--dim)}
+.v2 .box2 button{box-shadow:inset 0 0 0 1px #ffffff1f}
+.v2 .box2 .sel{background:var(--cream);color:var(--ink);box-shadow:none;font-weight:600}
+.v2 .box2 input[type=range]{height:52px;border-radius:999px;background:linear-gradient(90deg,var(--accent) calc(26px + (100% - 52px) * var(--n)),#ffffff17 0)}
+.v2 .box2 input[type=range]::-webkit-slider-thumb{width:52px;height:52px;border:6px solid var(--accent);border-radius:50%;background:var(--cream)}
+.v2 .box2 input[type=range]::-moz-range-thumb{width:52px;height:52px;border:6px solid var(--accent);border-radius:50%;background:var(--cream)}
+.v2 .box2 input.warm{background:linear-gradient(90deg,#ffb257,#fff4e0,#cfe4ff)}
+.v2 .box2 input.warm::-webkit-slider-thumb{border-color:#fff}.v2 .box2 input.warm::-moz-range-thumb{border-color:#fff}
+.v2 .levels{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}.v2 .levels button{font-size:13px}
+.v2 .seg{background:#2a152080}
+.v2 .box2 .seg button{background:transparent;box-shadow:none;color:var(--dim)}.v2 .box2 .seg button.on{background:var(--cream);color:var(--ink);font-weight:600}
+.v2 .box2 .swatches button{border-radius:50%;box-shadow:inset 0 0 0 3px #ffffff66}.v2 .box2 .swatches .sel{outline:3px solid #fff;outline-offset:2px}
+.v2 .box2 .act{border-radius:22px;min-height:72px}
+.ends{display:flex;justify-content:space-between;margin-top:8px;font-size:12px;color:var(--dim)}.ends b{font-size:13px;color:#fff}
+.h-mid{margin:auto;text-align:center;padding:14px}.orb2{width:88px;height:88px}.v2 .orb2.on{background:var(--accent);color:var(--ink)}
+/* đèn thả trần */
+.lamp{position:relative;width:260px;height:clamp(150px,24vh,210px)}.lamp u{position:absolute;left:50%;margin-left:-1px;top:0;width:2px;height:34px;background:var(--cream);opacity:.5}
+.lamp b{position:absolute;left:calc(50% - 60px);top:30px;width:120px;height:58px;border-radius:70px 70px 10px 10px;background:linear-gradient(#fbf5e6,#d9c8ab)}
+.lamp b::after{content:"";position:absolute;left:36px;right:36px;bottom:-14px;height:14px;border-radius:0 0 30px 30px;background:#ffffff40}
+.on .lamp b::after{background:var(--accent);box-shadow:0 0 30px 10px var(--accent)}
+.lamp i{position:absolute;left:0;right:0;top:96px;bottom:0;opacity:0;clip-path:polygon(36% 0,64% 0,100% 100%,0 100%);background:linear-gradient(var(--accent),transparent)}
+.on .lamp i{opacity:calc(.15 + var(--lv) * .5)}
+/* quạt */
+.fanart{width:min(64vw,240px,29vh);min-width:170px;overflow:visible}.fanart .cage{fill:#ffffff0d;stroke:#ffffff30;stroke-width:1.5}.fanart .blades{fill:var(--cream);opacity:.45;transform-origin:100px 100px}.fanart .hub{fill:var(--cream);stroke:#4a2635;stroke-width:6}
+.h-fan.on .blades{fill:var(--accent);opacity:1;animation:turn var(--spin) linear infinite}@keyframes turn{to{transform:rotate(360deg)}}
+/* máy lạnh */
+.ac{position:relative;flex:none;width:min(78%,290px);height:76px;border-radius:18px 18px 34px 34px;background:linear-gradient(#fbf5e6,#d9c8ab);box-shadow:0 18px 40px #0005}
+.ac::after{content:"";position:absolute;left:22px;right:22px;bottom:13px;height:7px;border-radius:8px;background:#4a2635}.ac i{position:absolute;right:22px;top:18px;width:8px;height:8px;border-radius:50%;background:#b39c8a}.on .ac i{background:var(--accent);box-shadow:0 0 10px var(--accent)}
+.wind{display:flex;gap:46px;height:42px;opacity:0;margin-top:-4px}.on .wind{opacity:1}.wind i{width:4px;height:30px;border-radius:4px;background:linear-gradient(var(--accent),transparent);animation:blow 1.8s ease-in-out infinite}.wind i:nth-child(2){animation-delay:.3s;height:40px}.wind i:nth-child(3){animation-delay:.6s}
+@keyframes blow{0%,100%{opacity:.25;transform:translateY(0)}50%{opacity:1;transform:translateY(8px)}}
+.stepper{display:flex;align-items:center;gap:14px}.v2 .stepper button{display:grid;place-items:center;width:56px;height:56px;flex:none}
+.ruler{position:relative;flex:1;height:46px}.ruler::before{content:"";position:absolute;left:0;right:0;top:6px;height:18px;background:repeating-linear-gradient(90deg,#ffffff55 0 2px,transparent 2px 9px)}
+.ruler i{position:absolute;top:0;width:6px;height:30px;margin-left:-3px;border-radius:4px;background:var(--accent);box-shadow:0 0 12px var(--accent)}.ruler .ends{position:absolute;left:0;right:0;bottom:0;margin:0}
+/* rèm, cửa cuốn */
+.h-cover .h-read{order:-1}.h-cover p{margin:0;font-size:12px;color:var(--dim)}
+.h-cover .window,.h-cover .curtain{height:clamp(220px,36vh,310px);width:min(100%,300px)}
+/* đĩa than */
+.deck{position:relative}.vinyl{display:grid;place-items:center;width:min(58vw,230px,28vh);min-width:170px;aspect-ratio:1;border-radius:50%;background:repeating-radial-gradient(circle,#1a0e15 0 3px,#35202b 3px 5px);box-shadow:0 0 0 10px #ffffff12,0 24px 50px #0006}
+.vinyl img,.vinyl em{width:42%;aspect-ratio:1;border-radius:50%;object-fit:cover}.vinyl em{display:grid;place-items:center;background:var(--cream);color:var(--ink)}.vinyl.spin{animation:turn 6s linear infinite}
+.needle{position:absolute;right:-16px;top:-6px;width:6px;height:56%;border-radius:4px;background:var(--cream);box-shadow:0 2px 8px #0006;transform-origin:50% 0;transform:rotate(-4deg);transition:transform .4s}.on .needle{transform:rotate(28deg)}
+.track2{margin-top:6px}.track2 strong{display:block;font-size:24px;font-weight:400;line-height:1.3}.track2 span{font-size:14px;color:var(--dim)}
+.v2 .transport{gap:28px}.v2 .box2 .transport button{width:56px;height:56px;border-radius:50%}.v2 .box2 .transport .main{width:72px;height:72px;background:var(--cream);color:var(--ink)}
+.v2 .vol input{flex:1;min-width:0}
+.v2 .box2 .levels:first-child,.v2 .box2 h3+.levels{margin-top:0}
+.v2 .box2 .ruler input[type=range]{position:absolute;left:0;right:0;top:0;height:30px;background:none}
+.v2 .box2 .ruler input::-webkit-slider-thumb{width:8px;height:30px;border:0;border-radius:4px;background:var(--accent);box-shadow:0 0 12px var(--accent)}
+.v2 .box2 .ruler input::-moz-range-thumb{width:8px;height:30px;border:0;border-radius:4px;background:var(--accent)}
+.h-fan.on.osc .fanart{animation:sway 4s ease-in-out infinite alternate}@keyframes sway{from{transform:perspective(600px) rotateY(-32deg)}to{transform:perspective(600px) rotateY(32deg)}}
+.eq{display:flex;align-items:flex-end;gap:5px;height:28px}.eq i{width:4px;height:5px;border-radius:4px;background:var(--accent)}.on .eq i{animation:eq .9s ease-in-out infinite alternate}@keyframes eq{to{height:28px}}
+.eq i:nth-child(1){animation-delay:-0.37s}.eq i:nth-child(2){animation-delay:-0.74s}.eq i:nth-child(3){animation-delay:-0.21s}.eq i:nth-child(4){animation-delay:-0.58s}.eq i:nth-child(5){animation-delay:-0.05s}.eq i:nth-child(6){animation-delay:-0.42s}.eq i:nth-child(7){animation-delay:-0.79s}.eq i:nth-child(8){animation-delay:-0.26s}.eq i:nth-child(9){animation-delay:-0.63s}.eq i:nth-child(10){animation-delay:-0.1s}.eq i:nth-child(11){animation-delay:-0.47s}.eq i:nth-child(12){animation-delay:-0.84s}.eq i:nth-child(13){animation-delay:-0.31s}
+.v2 .levels:has([data-a=cpos]){grid-template-columns:repeat(3,1fr)}
+.v2 button:active{transform:scale(.95)}
+@media (prefers-reduced-motion:reduce){.h-fan.on.osc .fanart,.on .eq i,.h-fan.on .blades,.wind i,.vinyl.spin{animation:none}}
+`;
+/* ===== Cảnh và tự động hóa: tạo, chạy, bật/tạm dừng, xóa ===== */
+const AM_ICONS = ["home-import-outline", "home-export-outline", "movie-open", "sleep", "party-popper", "lightbulb-group"];
+const AM_KINDS = { scene: ["Cảnh", "party-popper", "Đổi nhiều thiết bị một chạm"], auto: ["Tự động hóa", "robot", "Tự chạy theo giờ, thiết bị, cảm biến"], input_button: ["Nút nhấn ảo", "gesture-tap-button", "Nhấn để kích hoạt tự động hóa"], input_boolean: ["Công tắc ảo", "toggle-switch", "Giữ trạng thái bật hoặc tắt"] };
+const AM_HELPER_ICONS = ["gesture-tap-button", "toggle-switch", "power-plug", "lightbulb", "bell", "water-pump"];
+const amHelper = (k) => k === "input_button" || k === "input_boolean";
+const AM_DAYS = [["mon", "T2"], ["tue", "T3"], ["wed", "T4"], ["thu", "T5"], ["fri", "T6"], ["sat", "T7"], ["sun", "CN"]];
+const AM_TARGET = ["light", "switch", "input_boolean", "fan", "cover", "climate", "media_player"];
+const amDom = (id) => id.split(".")[0];
+const base_ = { _render: ScreenHubHome.prototype._render, _click: ScreenHubHome.prototype._click, _change: ScreenHubHome.prototype._change, _detail: ScreenHubHome.prototype._detail };
+Object.assign(ScreenHubHome.prototype, {
+  _amAll(dom) { return Object.keys(this._h.states).filter((i) => i.startsWith(dom + ".")); },
+  _amName(id) { return this._devices().find((d) => d.entity_id === id)?.name || this._st(id)?.attributes.friendly_name || id; },
+  _detail() { return this.am ? this._amView() : this.view ? base_._detail.call(this) : ""; },
+  _render() {
+    /* khung chi tiết chỉ được vẽ khi this.view có giá trị */
+    const fake = this.am && !this.view;
+    if (fake) this.view = "am";
+    const bar = () => this.shadowRoot.querySelector(".am-rooms"), x = bar()?.scrollLeft;
+    const page = this.am ? (this.am.form?.pick ? "pick" : this.am.form ? "form" : "list") : "";
+    base_._render.call(this);
+    if (bar() && x != null) bar().scrollLeft = x;
+    if (page !== this._amPage) {
+      const view = this.shadowRoot.querySelector(".view.am");
+      if (view) view.scrollTop = page === "form" ? this._amTop || 0 : 0;
+      this._amPage = page;
+    }
+    const search = this.shadowRoot.querySelector(".am-q");
+    if (search && search.value !== this.am.form.q) search.value = this.am.form.q;
+    this._amFilter();
+    if (fake) this.view = null;
+    const f = this.am?.form, el = this.shadowRoot.querySelector(".am-name");
+    if (f && el && el.value !== f.name) el.value = f.name;
+  },
+  _amView() {
+    const am = this.am, f = am.form, admin = this._h.user?.is_admin;
+    const title = f?.pick ? "Chọn thiết bị" : f ? AM_KINDS[f.kind][0] + " mới" : "Cảnh, tự động hóa, nút ảo";
+    return `<div class="view v2 am" role="dialog" aria-label="${title}" style="--accent:var(--amber);--lv:0"><header><button class="round" data-a="amback" aria-label="Quay lại">${ic("mdi:chevron-left")}</button><div class="ttl"><span class="title">${title}</span></div><span></span></header>
+      <div class="panel">${f ? this._amForm(f) : this._amList(am.tab, admin)}</div></div>`;
+  },
+  _amList(tab, admin) {
+    const scene = tab === "scene", virt = tab === "virt";
+    const list = virt ? [...this._amAll("input_button"), ...this._amAll("input_boolean")] : this._amAll(scene ? "scene" : "automation");
+    const rows = list.map((id) => {
+      const st = this._st(id), on = st.state === "on", cfg = virt || st.attributes.id;
+      return `<div class="am-item"><span class="ico">${ic(st.attributes.icon || (scene ? "mdi:party-popper" : "mdi:robot"))}</span><b>${esc(this._amName(id))}</b>
+        ${scene || virt ? "" : `<button class="sw${on ? " on" : ""}" role="switch" aria-checked="${on}" aria-label="Bật hoặc tạm dừng" data-a="amtoggle" data-v="${esc(id)}"><i></i></button>`}
+        ${virt ? "" : `<button class="round" data-a="amrun" data-v="${esc(id)}" aria-label="Chạy ngay">${ic("mdi:play")}</button>`}
+        ${admin && cfg ? `<button class="round${this.armed === id ? " sel" : ""}" data-a="amdel" data-v="${esc(id)}" aria-label="${this.armed === id ? "Chạm lần nữa để xóa" : "Xóa"}">${ic(this.armed === id ? "mdi:check" : "mdi:delete")}</button>` : ""}</div>`;
+    }).join("");
+    return `<div class="seg">${[["scene", "Cảnh"], ["auto", "Tự động hóa"], ["virt", "Nút ảo"]].map(([k, l]) => `<button class="${k === tab ? "on" : ""}" data-a="amtab" data-v="${k}">${l}</button>`).join("")}</div>
+      <div class="am-list">${rows || `<p class="empty">Chưa có mục nào. Tạo mới bằng nút "+ Tạo cảnh, nút ảo…" trong một phòng.</p>`}</div>`;
+  },
+  _amPicker(f) {
+    const ok = (i) => AM_TARGET.includes(amDom(i)) && this._st(i);
+    const rooms = this._floors.flatMap((fl, a) => fl.rooms.map((r, b) => ({ key: `${a}.${b}`, name: r.name, ids: r.devices.map((d) => d.entity_id).filter(ok) }))).filter((r) => r.ids.length);
+    if (f.kind === "auto" && this._amAll("scene").length) rooms.push({ key: "scene", name: "Cảnh", ids: this._amAll("scene") });
+    const all = [...new Set(rooms.flatMap((r) => r.ids))];
+    const cur = rooms.find((r) => r.key === f.room);
+    const ids = cur ? [...new Set(cur.ids)] : all;
+    const tab = (key, name) => `<button class="${(cur?.key || "") === key ? "sel" : ""}" data-a="amroom" data-v="${key}">${esc(name)}</button>`;
+    const every = ids.every((i) => f.items[i]);
+    return `<input class="am-in am-q" data-k="q" type="search" placeholder="Tìm thiết bị" aria-label="Tìm thiết bị">
+      <div class="am-rooms">${tab("", "Tất cả")}${rooms.map((r) => tab(r.key, r.name)).join("")}</div>
+      <button class="am-every" data-a="amevery" data-v="${esc(ids.join(","))}">${every ? "Bỏ chọn" : "Chọn"} cả ${ids.length} mục</button>
+      <div class="am-grid">${ids.map((i) => `<button class="${f.items[i] ? "sel" : ""}" aria-pressed="${!!f.items[i]}" data-a="ampick" data-v="${esc(i)}">${ic(this._st(i).attributes.icon || "mdi:" + (DEF[amDom(i)] || "toggle-switch"))}<span>${esc(this._amName(i))}</span></button>`).join("")}</div>
+      <button class="am-save" data-a="ampdone">Xong · đã chọn ${Object.keys(f.items).length}</button>`;
+  },
+  _amFilter() {
+    const q = (this.am?.form?.q || "").trim().toLowerCase();
+    this.shadowRoot.querySelectorAll(".am-grid button").forEach((b) => { b.hidden = !!q && !b.textContent.toLowerCase().includes(q); });
+  },
+  _amForm(f) {
+    if (f.pick) return this._amPicker(f);
+    const chip = (a, v, label, sel) => `<button class="${sel ? "sel" : ""}" aria-pressed="${sel}" data-a="${a}" data-v="${esc(v)}">${label}</button>`;
+    const box = (title, html) => `<section class="box2"><h3>${title}</h3>${html}</section>`;
+    const icons = (list) => `<div class="am-icons">${list.map((i) => chip("amicon", "mdi:" + i, ic("mdi:" + i), f.icon === "mdi:" + i)).join("")}</div>`;
+    if (amHelper(f.kind)) return box("Tên", `<input class="am-in am-name" data-k="name" maxlength="40" placeholder="${f.kind === "input_button" ? "Ví dụ: Gọi cả nhà ăn cơm" : "Ví dụ: Chế độ vắng nhà"}" aria-label="Tên">${icons(AM_HELPER_ICONS)}`)
+      + `<p class="note center">${AM_KINDS[f.kind][2]}</p><button class="am-save" data-a="amsave">Tạo ${AM_KINDS[f.kind][0].toLowerCase()}</button>`;
+    const select = (k, ids, value) => `<select class="am-in" data-k="${k}" aria-label="Chọn thiết bị"><option value="">Chọn thiết bị…</option>${ids.map((i) => `<option value="${esc(i)}"${i === value ? " selected" : ""}>${esc(this._amName(i))}</option>`).join("")}</select>`;
+    let when = "";
+    if (f.kind === "auto") {
+      let body;
+      if (f.when === "time") body = `<input class="am-in" type="time" data-k="at" value="${f.at}" aria-label="Giờ chạy"><div class="am-days">${AM_DAYS.map(([k, l]) => chip("amday", k, l, f.days.includes(k))).join("")}</div>`;
+      else if (f.when === "state") {
+        const ids = [...AM_TARGET.filter((d) => d !== "climate" && d !== "media_player"), "binary_sensor", "lock", "input_button"].flatMap((d) => this._amAll(d));
+        const [yes, no] = f.src.startsWith("cover.") ? [["open", "Mở ra"], ["closed", "Đóng lại"]] : f.src.startsWith("lock.") ? [["unlocked", "Mở khóa"], ["locked", "Khóa lại"]] : [["on", "Bật lên"], ["off", "Tắt đi"]];
+        body = select("src", ids, f.src) + (f.src.startsWith("input_button.") ? `<p class="note">Chạy mỗi khi nút được nhấn.</p>` : `<div class="chips">${chip("amto", "0", yes[1], f.to === 0)}${chip("amto", "1", no[1], f.to === 1)}</div>`);
+      } else body = select("sensor", this._amAll("sensor").filter((i) => Number.isFinite(+this._st(i).state)), f.sensor)
+        + `<div class="chips">${chip("amcmp", "above", "Cao hơn", f.cmp === "above")}${chip("amcmp", "below", "Thấp hơn", f.cmp === "below")}</div><input class="am-in" type="number" inputmode="decimal" data-k="num" value="${f.num}" placeholder="Ngưỡng" aria-label="Ngưỡng">`;
+      when = box("Khi nào chạy", `<div class="seg">${[["time", "Theo giờ"], ["state", "Thiết bị"], ["sensor", "Cảm biến"]].map(([k, l]) => `<button class="${f.when === k ? "on" : ""}" data-a="amwhen" data-v="${k}">${l}</button>`).join("")}</div>${body}`);
+    }
+    const devices = Object.entries(f.items).map(([id, x]) => {
+      const dom = amDom(id), sl = dom === "scene" ? null : this._amLevel(id);
+      const [yes, no] = dom === "cover" ? ["Mở", "Đóng"] : dom === "media_player" ? ["Phát", "Dừng"] : ["Bật", "Tắt"];
+      return `<div class="am-dev"><div class="am-line"><span>${esc(this._amName(id))}</span>
+        ${dom === "scene" ? "" : `<button class="am-state${x.on ? " sel" : ""}" data-a="amon" data-v="${esc(id)}|${x.on ? 0 : 1}" aria-label="Đổi trạng thái">${x.on ? yes : no}</button>`}
+        <button class="am-del" data-a="ampick" data-v="${esc(id)}" aria-label="Bỏ thiết bị">${ic("mdi:close")}</button></div>
+        ${sl && x.on ? `<div class="am-lv"><input type="range" data-id2="${esc(id)}" min="${sl.min}" max="${sl.max}" value="${x.level}" style="--n:${(x.level - sl.min) / (sl.max - sl.min)}" aria-label="${sl.label}"><b data-lv="${esc(id)}">${x.level}${sl.unit}</b></div>` : ""}</div>`;
+    }).join("") + `<button class="am-more" data-a="ampopen">${ic("mdi:plus")}Chọn thiết bị</button>`;
+    return box("Tên", `<input class="am-in am-name" data-k="name" maxlength="40" placeholder="${f.kind === "scene" ? "Ví dụ: Xem phim" : "Ví dụ: Bật đèn cổng buổi tối"}" aria-label="Tên">`
+        + (f.kind === "scene" ? `<div class="am-icons">${AM_ICONS.map((i) => chip("amicon", "mdi:" + i, ic("mdi:" + i), f.icon === "mdi:" + i)).join("")}</div>` : ""))
+      + when + box(f.kind === "scene" ? "Thiết bị trong cảnh" : "Thì làm gì", devices)
+      + `<button class="am-save" data-a="amsave">${f.kind === "scene" ? "Lưu cảnh" : "Lưu tự động hóa"}</button>`;
+  },
+  _amLevel(id) {
+    const dom = amDom(id), a = this._st(id).attributes;
+    if (dom === "light" && (a.supported_color_modes || []).some((m) => m !== "onoff")) return { label: "Độ sáng", unit: "%", min: 1, max: 100, def: 80 };
+    if (dom === "fan" && a.percentage != null) return { label: "Tốc độ", unit: "%", min: 1, max: 100, def: 60 };
+    if (dom === "cover" && (a.supported_features || 0) & 4) return { label: "Độ mở", unit: "%", min: 1, max: 100, def: 100 };
+    if (dom === "climate") return { label: "Nhiệt độ", unit: "°C", min: a.min_temp ?? 16, max: a.max_temp ?? 30, def: 26 };
+    return null;
+  },
+  _amCool(id) { const m = this._st(id).attributes.hvac_modes || []; return m.includes("cool") ? "cool" : m.find((x) => x !== "off"); },
+  _amSceneState(id, x) {
+    const dom = amDom(id), lv = this._amLevel(id) ? x.level : null;
+    if (dom === "cover") return { state: x.on ? "open" : "closed", ...(lv != null ? { current_position: x.on ? lv : 0 } : {}) };
+    if (dom === "climate") return x.on ? { state: this._amCool(id), temperature: lv } : { state: "off" };
+    if (dom === "media_player") return { state: x.on ? "playing" : "paused" };
+    return { state: x.on ? "on" : "off", ...(x.on && lv != null ? (dom === "light" ? { brightness: Math.round(lv * 2.55) } : { percentage: lv }) : {}) };
+  },
+  _amActions(id, x) {
+    const dom = amDom(id), lv = this._amLevel(id) ? x.level : null;
+    const act = (action, data) => ({ action, target: { entity_id: id }, ...(data ? { data } : {}) });
+    if (dom === "scene") return [act("scene.turn_on")];
+    if (dom === "cover") return [x.on ? (lv != null ? act("cover.set_cover_position", { position: lv }) : act("cover.open_cover")) : act("cover.close_cover")];
+    if (dom === "climate") return x.on ? [act("climate.set_hvac_mode", { hvac_mode: this._amCool(id) }), act("climate.set_temperature", { temperature: lv })] : [act("climate.set_hvac_mode", { hvac_mode: "off" })];
+    if (dom === "media_player") return [act(x.on ? "media_player.media_play" : "media_player.media_pause")];
+    if (x.on && lv != null) return [act(dom === "light" ? "light.turn_on" : "fan.set_percentage", dom === "light" ? { brightness_pct: lv } : { percentage: lv })];
+    return [act(`${dom}.turn_${x.on ? "on" : "off"}`)];
+  },
+  async _amSave() {
+    const f = this.am.form, name = f.name.trim(), items = Object.entries(f.items);
+    if (!name) return this._toast("Hãy đặt tên");
+    if (!amHelper(f.kind) && !items.length) return this._toast("Hãy chọn ít nhất một thiết bị");
+    let cfg;
+    if (amHelper(f.kind)) cfg = { name, icon: f.icon };
+    else if (f.kind === "scene") cfg = { name, icon: f.icon, entities: Object.fromEntries(items.map(([id, x]) => [id, this._amSceneState(id, x)])) };
+    else {
+      let trigger, conditions = [];
+      if (f.when === "time") {
+        if (!f.at) return this._toast("Hãy chọn giờ");
+        if (!f.days.length) return this._toast("Hãy chọn ít nhất một ngày");
+        trigger = { trigger: "time", at: f.at + ":00" };
+        if (f.days.length < 7) conditions = [{ condition: "time", weekday: f.days }];
+      } else if (f.when === "state") {
+        if (!f.src) return this._toast("Hãy chọn thiết bị kích hoạt");
+        const pair = f.src.startsWith("cover.") ? ["open", "closed"] : f.src.startsWith("lock.") ? ["unlocked", "locked"] : ["on", "off"];
+        trigger = { trigger: "state", entity_id: f.src, ...(f.src.startsWith("input_button.") ? {} : { to: pair[f.to] }) };
+      } else {
+        if (!f.sensor || f.num === "") return this._toast("Hãy chọn cảm biến và nhập ngưỡng");
+        trigger = { trigger: "numeric_state", entity_id: f.sensor, [f.cmp]: +f.num };
+      }
+      cfg = { alias: name, description: "", mode: "single", triggers: [trigger], conditions, actions: items.flatMap(([id, x]) => this._amActions(id, x)) };
+    }
+    if (this._amBusy) return;
+    this._amBusy = true;
+    const at = this.am.at;
+    try {
+      const key = String(Date.now()), dom = f.kind === "auto" ? "automation" : f.kind;
+      let find;
+      if (amHelper(f.kind)) {
+        const made = await this._h.callWS({ type: `${dom}/create`, ...cfg });
+        find = () => (this._st(`${dom}.${made.id}`) ? `${dom}.${made.id}` : null);
+      } else {
+        await this._h.callApi("POST", `config/${dom}/config/${key}`, cfg);
+        find = () => this._amAll(dom).find((i) => this._st(i).attributes.id === key);
+      }
+      /* chờ Home Assistant đăng ký thực thể mới */
+      let id = find();
+      for (let n = 0; !id && n < 25; n++) { await new Promise((r) => setTimeout(r, 200)); id = find(); }
+      this.am = null;
+      if (id) this._floors[at.f].rooms[at.r].devices.push({ entity_id: id });
+      this._render();
+      if (!id) this._toast("Đã tạo. Hãy thêm bằng nút Thêm thiết bị.");
+    } catch (e) { this._toast("Không tạo được: " + (e.body?.message || e.message || "lỗi không rõ")); }
+    finally { this._amBusy = false; }
+  },
+  async _amRemove(id) {
+    const dom = amDom(id);
+    try {
+      if (amHelper(dom)) {
+        const reg = await this._h.callWS({ type: "config/entity_registry/get", entity_id: id });
+        await this._h.callWS({ type: `${dom}/delete`, [`${dom}_id`]: reg.unique_id });
+      } else await this._h.callApi("DELETE", `config/${dom}/config/${this._st(id).attributes.id}`);
+      for (const room of this._floors.flatMap((x) => x.rooms)) room.devices = room.devices.filter((d) => d.entity_id !== id);
+      this._render();
+    } catch (e) { this._toast("Không xóa được: " + (e.body?.message || e.message || "")); }
+  },
+  _click(e) {
+    const el = e.target.closest("[data-a]"), act = el?.dataset.a;
+    if (!act?.startsWith("am")) return base_._click.call(this, e);
+    const v = el.dataset.v, am = this.am, f = am?.form;
+    if (act === "amrun") {
+      this._call(amDom(v), amDom(v) === "scene" ? "turn_on" : "trigger", { entity_id: v });
+      return;
+    }
+    if (act === "amopen") this.am = { tab: "scene", form: null };
+    else if (act === "amadd") {
+      if (!this._h.user?.is_admin) return this._toast("Chỉ quản trị viên tạo được");
+      return this._open(`<h3>Tạo mới trong phòng</h3>${Object.entries(AM_KINDS).map(([k, [label, icon, hint]]) => `<button class="mi am-kind" data-a="amkind" data-v="${k}" data-r="${el.dataset.r}">${ic("mdi:" + icon)}<span><b>${label}</b><em>${hint}</em></span></button>`).join("")}<div class="bar end"><button data-a="x">Hủy</button></div>`);
+    } else if (act === "amkind") {
+      this._close();
+      this.am = { at: { f: this.floor, r: +el.dataset.r }, form: { kind: v, room: `${this.floor}.${el.dataset.r}`, q: "", name: "", icon: "mdi:" + (amHelper(v) ? (v === "input_button" ? AM_HELPER_ICONS[0] : AM_HELPER_ICONS[1]) : AM_ICONS[0]), items: {}, when: "time", at: "18:00", days: AM_DAYS.map((d) => d[0]), src: "", to: 0, sensor: "", cmp: "above", num: "" } };
+    } else if (act === "amback") { if (f?.pick) f.pick = false; else this.am = null; }
+    else if (act === "ampopen") { this._amTop = this.shadowRoot.querySelector(".view.am").scrollTop; f.pick = true; f.q = ""; }
+    else if (act === "ampdone") f.pick = false;
+    else if (act === "amroom") f.room = v;
+    else if (act === "amevery") {
+      const list = v.split(",").filter(Boolean), every = list.every((i) => f.items[i]);
+      for (const i of list) { if (every) delete f.items[i]; else f.items[i] ||= { on: true, level: amDom(i) === "scene" ? null : this._amLevel(i)?.def ?? null }; }
+    }
+    else if (act === "amtab") am.tab = v;
+    else if (act === "amtoggle") return this._call("automation", this._st(v).state === "on" ? "turn_off" : "turn_on", { entity_id: v });
+    else if (act === "amdel") { if (this._arm(v)) this._amRemove(v); return; }
+    else if (act === "amicon") f.icon = v;
+    else if (act === "amwhen") f.when = v;
+    else if (act === "amto") f.to = +v;
+    else if (act === "amcmp") f.cmp = v;
+    else if (act === "amday") f.days = f.days.includes(v) ? f.days.filter((d) => d !== v) : AM_DAYS.map((d) => d[0]).filter((d) => d === v || f.days.includes(d));
+    else if (act === "ampick") { if (f.items[v]) delete f.items[v]; else f.items[v] = { on: true, level: amDom(v) === "scene" ? null : this._amLevel(v)?.def ?? null }; }
+    else if (act === "amon") { const [id, on] = v.split("|"); f.items[id].on = on === "1"; }
+    else if (act === "amsave") return this._amSave();
+    this._render();
+  },
+  _change(e) {
+    if (!e.target.closest(".am")) return base_._change.call(this, e);
+    const el = e.target, f = this.am.form;
+    this._drag = null;
+    if (el.dataset.id2) f.items[el.dataset.id2].level = +el.value;
+    else if (el.dataset.k) f[el.dataset.k] = el.value;
+    if (el.dataset.k === "src") f.to = 0;
+    this._render();
+  },
+});
+/* giữ chữ đang gõ và số đang kéo */
+const amBoot = ScreenHubHome.prototype._boot;
+ScreenHubHome.prototype._boot = async function () {
+  const done = amBoot.call(this);
+  this.shadowRoot.addEventListener("input", (e) => {
+    const el = e.target, f = this.am?.form;
+    if (!f || !el.closest(".am")) return;
+    if (el.dataset.k === "name") f.name = el.value;
+    if (el.dataset.k === "q") { f.q = el.value; this._amFilter(); }
+    if (el.dataset.id2) this.shadowRoot.querySelector(`[data-lv="${el.dataset.id2}"]`).textContent = el.value + this._amLevel(el.dataset.id2).unit;
+  });
+  return done;
+};
+CSS += `
+.am-kind b,.am-kind em{display:block}.am-kind{border-radius:18px;min-height:56px}
+.v2 .am-save{position:sticky;bottom:0;z-index:2;box-shadow:0 8px 24px #0008}
+.am-line{display:flex;align-items:center;gap:8px}.am-line span{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.v2 .box2 .am-state{flex:none;width:72px}.v2 .box2 .am-del{display:grid;place-items:center;flex:none;width:44px;padding:0;background:none;box-shadow:none}
+.am-lv{display:flex;align-items:center;gap:10px}.am-lv b{flex:none;width:46px;text-align:right;font-size:13px}
+.v2 .box2 .am-lv input[type=range]{flex:1;min-width:0;height:32px}.v2 .box2 .am-lv input::-webkit-slider-thumb{width:32px;height:32px;border-width:4px}.v2 .box2 .am-lv input::-moz-range-thumb{width:32px;height:32px;border-width:4px}
+.am-dev{padding-bottom:8px;border-bottom:1px solid #ffffff1f}
+.v2 .box2 .am-more,.v2 .am-every{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;margin-top:10px;background:none;border:1px dashed var(--edge);box-shadow:none}
+.am .am-q{margin:0;flex:none}.am-rooms{display:flex;flex:none;gap:8px;overflow-x:auto;scrollbar-width:none}.am-rooms button{flex:none;padding:0 16px}.v2.am .am-rooms .sel,.v2.am .am-grid .sel{background:var(--cream);color:var(--ink);font-weight:600}
+.v2 .am-every{margin:0;flex:none}
+.am-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.am-grid button{display:flex;align-items:center;gap:8px;min-width:0;min-height:56px;padding:8px 12px;border-radius:18px;text-align:left;line-height:1.25}.am-grid button[hidden]{display:none}.am-grid ha-icon{flex:none}
+.am-row{display:flex;gap:8px;overflow-x:auto;margin-top:10px;padding-bottom:2px;scrollbar-width:none}.am-row button{display:flex;flex:none;align-items:center;gap:8px;padding:0 16px;box-shadow:inset 0 0 0 1px var(--edge)}.am-row .am-open{order:-1}
+.v2.am{overflow:auto}.am .panel{padding-bottom:4px;flex:none}
+.am .seg{margin-bottom:4px;flex:none}.am .seg button{color:var(--dim);background:transparent}.am .seg button.on{background:var(--cream);color:var(--ink);font-weight:600}
+.am-list{display:flex;flex-direction:column;gap:8px}
+.am-item{display:flex;align-items:center;gap:8px;padding:12px;border-radius:26px;background:var(--glass);box-shadow:inset 0 0 0 1px #ffffff1f}.am-item b{flex:1;min-width:0;line-height:1.3}.am-item .sel{background:var(--amber);color:var(--ink)}
+.v2 .am-save{display:flex;flex:none;align-items:center;justify-content:center;gap:8px;min-height:52px;background:var(--amber);color:var(--ink);font-weight:600}
+.am-in{width:100%;box-sizing:border-box;min-height:48px;margin-top:8px;padding:0 16px;border:1px solid var(--edge);border-radius:999px;background:#2a152080;color:#fff;font:inherit;color-scheme:dark}
+.am .box2 h3+.am-in{margin-top:0}.am .chips{margin-top:8px}.am-days{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:8px}.am-days button{min-width:0;padding:0;font-size:12px}
+.am-icons{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-top:10px}.am-icons button{display:grid;place-items:center;min-width:0;padding:0}
+.am-dev+.am-dev{margin-top:8px}.v2 .box2 .am-pick{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:48px;padding:0 16px;text-align:left}
+.am-dev label{display:flex;justify-content:space-between;margin:10px 6px 6px;font-size:13px;color:var(--dim)}
+`;
+CSS += `
+main>div:first-child{display:contents}
+.top-bar{position:sticky;top:0;z-index:5;margin:0 -16px;padding:calc(12px + env(safe-area-inset-top)) 16px 10px;transition:background .2s,box-shadow .2s}
+.top-bar .sp{min-width:0}
+.top-bar .pill{padding-left:12px;padding-right:12px;white-space:nowrap}
+:host([scrolled]) .top-bar{background:#4a2635f5;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 8px 20px #0004}
+`;
 customElements.define("screen-hub-home", ScreenHubHome);
