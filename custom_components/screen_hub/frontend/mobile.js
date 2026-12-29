@@ -124,21 +124,25 @@ class ScreenHubHome extends HTMLElement {
     });
   }
   _hero() {
-    const all = this._devices(), lit = this._lights(all).length, now = new Date();
+    const all = this._devices(), ids = this._lightIds(all), lit = ids.filter((i) => this._st(i)?.state === "on").length, now = new Date();
     const day = ["Chủ nhật", "Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy"][now.getDay()];
     const wx = all.find((d) => d.entity_id.startsWith("weather.")), so = all.find((d) => d.entity_id.startsWith("solar."));
     const st = wx && this._st(wx.entity_id), pv = so ? this._power(so.sensors || {}).pv : null;
-    const hasLight = this._controllable(all).length > 0;
+    const hasLight = this._controllable(all).length > 0, total = ids.length;
+    const part = now.getHours() < 11 ? "sáng" : now.getHours() < 13 ? "trưa" : now.getHours() < 18 ? "chiều" : "tối";
+    const hh = String(now.getHours()).padStart(2, "0"), mm = String(now.getMinutes()).padStart(2, "0");
+    /* nút cần chạm hai lần: lần đầu đổi nhãn thành "Chạm lại" */
+    const quick = (act, key, icon, label, cls) => `<button class="qa${this.armed === key ? " arm" : cls}" data-a="${act}"><span>${ic("mdi:" + icon)}</span><small>${this.armed === key ? "Chạm lại" : label}</small></button>`;
     return `<div class="top-bar"><button class="round" data-a="menu" aria-label="Mở menu">${ic("mdi:menu")}</button><span class="sp"></span>
         ${st && !BAD.includes(st.state) ? `<span class="pill">${ic("mdi:weather-partly-cloudy")}${Math.round(st.attributes.temperature)}°</span>` : ""}
         ${pv != null ? `<span class="pill">${ic("mdi:flash")}${watt(pv)}</span>` : ""}
         <button class="round" data-a="more" aria-label="Tùy chọn">${ic("mdi:cog")}</button></div>
-      <p class="date">${day}, ${now.getDate()} tháng ${now.getMonth() + 1}</p>
-      <p class="clock">${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}</p>
-      <p class="status">${lit ? `<b>${lit} đèn</b> đang bật trong nhà` : "Tất cả đèn đã tắt"}</p>
-      ${hasLight ? `<div class="quickall"><button class="${this.armed === "allon" ? "arm" : ""}" data-a="allon">${this.armed === "allon" ? "Chạm lần nữa" : "Bật hết"}</button><button class="off${this.armed === "all" ? " arm" : ""}" data-a="alloff">${this.armed === "all" ? "Chạm lần nữa" : "Tắt hết"}</button></div>` : ""}`;
+      <p class="date greet">Chào buổi ${part}</p>
+      <div class="clock"><p class="time" aria-label="${hh} giờ ${mm} phút">${hh}<i aria-hidden="true"><u></u><u></u></i>${mm}</p><div class="when"><b>${day}</b><span>${now.getDate()} tháng ${now.getMonth() + 1}</span></div></div>
+      ${hasLight ? `<div class="lights"><div class="sum${lit ? " lit" : ""}">${total ? `<span>${ic("mdi:lightbulb-on")}</span><div><b>${lit ? `${lit} thiết bị đang bật` : "Đã tắt hết"}</b><em>Tổng cộng ${total} thiết bị</em></div>` : ""}</div>
+        ${quick("alloff", "all", "power", "Tắt hết", lit ? " hot" : "")}${quick("allon", "allon", "lightbulb-on", "Bật hết", "")}</div>` : ""}`;
   }
-  _lightIds(devs) { return [...new Set(devs.map((d) => d.entity_id).filter((i) => i.startsWith("light.")))]; }
+  _lightIds(devs) { return [...new Set(devs.map((d) => d.entity_id).filter((i) => /^(light|switch)\./.test(i)))]; }
   /* thiết bị bật/tắt được; cửa cuốn, rèm và khóa cố ý không nằm trong nhóm này */
   _controllable(devs) {
     return [...new Set(devs.map((d) => d.entity_id).filter((i) => ["light", "switch", "input_boolean", "fan", "climate", "media_player"].includes(i.split(".")[0])))]
@@ -1446,5 +1450,25 @@ Object.assign(ScreenHubHome.prototype, {
 });
 CSS += `
 .box .mi .sp{flex:1}.box .mi .sw{display:block;pointer-events:none}.box .mi .sw:not(.on)::before{background:#2a1b2233;box-shadow:none}
+`;
+/* ===== đầu trang: lời chào, đồng hồ, trạng thái đèn ===== */
+CSS += `
+.greet{margin:22px 4px 0;font-size:16px;letter-spacing:0;text-transform:none;color:#fffc}
+.clock{display:flex;align-items:center;margin:2px 4px 0;font-size:inherit;line-height:normal;letter-spacing:0}
+.time{display:flex;align-items:center;margin:0;font-size:clamp(64px,20vw,82px);line-height:1.1;font-weight:500;letter-spacing:-1px;font-variant-numeric:tabular-nums}
+.time i{display:flex;flex-direction:column;gap:.22em;margin:0 .08em}.time u{width:.09em;height:.09em;border-radius:50%;background:var(--amber);animation:tick 2s steps(1) infinite}
+@keyframes tick{50%{opacity:.35}}
+.when{margin-left:18px;padding:4px 0 4px 14px;border-left:2px solid var(--amber);white-space:nowrap}.when b{font-size:17px}.when span{display:block;margin-top:5px;font-size:14px;color:var(--dim)}
+.lights{display:flex;align-items:center;gap:6px;margin:14px 0 0 4px}
+.sum{flex:1;min-width:0;display:flex;align-items:center;gap:12px}.sum div{min-width:0}.sum b{font-size:15px;line-height:1.35}.sum em{font-size:13px}
+.sum>span,.qa>span{display:grid;place-items:center;flex:none;border-radius:50%;background:var(--glass)}
+.sum>span{width:26px;height:26px}.sum.lit>span{background:var(--amber);color:var(--ink);box-shadow:0 0 18px var(--amber)}
+.sum ha-icon,.qa ha-icon{--mdc-icon-size:20px;transform:scale(.9)}
+.qa{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;flex:none;min-width:62px;min-height:52px;padding:4px;border-radius:18px;background:none}
+.qa>span{width:28px;height:28px;box-shadow:inset 0 0 0 1px var(--edge)}.qa small{font-size:13px;line-height:1.2;white-space:nowrap}
+.qa.hot>span{box-shadow:inset 0 0 0 2px var(--amber)}
+.qa.arm>span{background:var(--amber);color:var(--ink);box-shadow:none}
+@media (prefers-reduced-motion:reduce){.time u{animation:none}}
+@media (max-width:370px){.sum b{font-size:14px}.sum em{font-size:12px;white-space:nowrap}.sum>span{display:none}}
 `;
 customElements.define("screen-hub-home", ScreenHubHome);
