@@ -27,7 +27,7 @@ const vi = (v, d) => v.toLocaleString("vi-VN", { maximumFractionDigits: d });
 class ScreenHubHome extends HTMLElement {
   set hass(h) {
     this._h = h;
-    if (!this.shadowRoot) this._boot(); else if (!this._drag) this._render();
+    if (!this.shadowRoot) this._boot(); else if (!this._drag && !this._hold) this._render();
   }
   async _boot() {
     this.attachShadow({ mode: "open" });
@@ -52,7 +52,7 @@ class ScreenHubHome extends HTMLElement {
       this._drag = null;
     });
     r.addEventListener("touchmove", (e) => { if (this._drag?.card) e.preventDefault(); }, { passive: false });
-    r.addEventListener("contextmenu", (e) => { if (this.edit && e.target.closest(".card")) e.preventDefault(); });
+    r.addEventListener("contextmenu", (e) => { if (this.edit && !e.target.closest("input")) e.preventDefault(); });
     r.addEventListener("input", (e) => {
       if (e.target.matches("[data-q]")) this._list(e.target.value);
       else if (e.target.type === "range") {
@@ -106,7 +106,7 @@ class ScreenHubHome extends HTMLElement {
     const empty = `<p class="empty">Chưa có thiết bị. Mở menu ⋮ để chỉnh sửa hoặc lấy cấu hình từ màn hình HA.</p>`;
     const body = this.err ? `<p class="empty">${esc(this.err)} <button data-a="reload">Thử lại</button></p>`
       : E ? rooms.map((room, ri) => `<div class="room"><h2><span>${esc(room.name)}</span><span>${b("upr", "arrow-up", "Đưa phòng lên", `data-r="${ri}"`)}${b("renroom", "pencil", "Đổi tên phòng", `data-r="${ri}"`)}${b("delroom", "delete", "Xóa phòng", `data-r="${ri}"`)}</span></h2>
-          <div class="grid" data-r="${ri}">${room.devices.map((d, di) => this._card(d, ri, di, b)).join("")}<button class="add" data-a="add" data-r="${ri}">+ Thêm thiết bị</button><button class="add" data-a="amadd" data-r="${ri}">+ Tạo cảnh, nút ảo…</button></div></div>`).join("")
+          ${this._grids(room, (d, di) => this._card(d, ri, di, b), ri, `<button class="add" data-a="add" data-r="${ri}">+ Thêm thiết bị</button><button class="add" data-a="amadd" data-r="${ri}">+ Tạo cảnh, nút ảo…</button>`)}</div>`).join("")
       : rooms.some((r) => r.devices.length) ? rooms.map((r, ri) => (r.devices.length ? this._room(r, ri) : "")).join("") : empty;
     const tab = (act, i, icon, label, on) => `<button class="${on ? "on" : ""}" data-a="${act}" data-i="${i}">${ic("mdi:" + icon)}<span>${esc(label)}</span></button>`;
     const dock = !E && floors.length > 1 ? `<nav class="dock">${floors.map((f, i) => tab("gofloor", i, "layers", f.name, i === this.floor)).join("")}</nav>` : "";
@@ -177,11 +177,19 @@ class ScreenHubHome extends HTMLElement {
       else if (!on && f & 1 && this._isOn(id)) this._call("media_player", "media_pause", d);
     }
   }
+  /* cảm biến (thẻ thấp) nằm khối riêng phía trên, không xen với thẻ cao nên không bị so le;
+     di giữ nguyên là vị trí thật trong phòng để sửa, xóa, kéo thả */
+  _grids(room, draw, ri, extra = "") {
+    const sens = [], rest = [];
+    room.devices.forEach((d, di) => (/^(binary_)?sensor\./.test(d.entity_id) ? sens : rest).push(draw(d, di)));
+    const grid = (cls, list, tail = "") => list.length || tail ? `<div class="grid${cls}"${ri != null ? ` data-r="${ri}"` : ""}>${list.join("")}${tail}</div>` : "";
+    return grid(" sens", sens) + grid("", rest, extra);
+  }
   _room(room, ri) {
     const ids = this._controllable(room.devices), lit = this._onCount(room.devices);
     return `<div class="room"><h2><span>${esc(room.name)}</span><small>${this._roomInfo(room)}</small>
       ${ids.length ? `<button class="round rpw${lit ? " on" : ""}" data-a="roompw" data-i="${ri}" aria-label="${lit ? "Tắt" : "Bật"} tất cả thiết bị ${esc(room.name)}">${ic("mdi:power")}</button>` : ""}</h2>
-      <div class="grid">${room.devices.map((d) => this._tile(d)).join("")}</div></div>`;
+      ${this._grids(room, (d) => this._tile(d))}</div>`;
   }
   _val(e) {
     const x = this._st(e);
@@ -363,8 +371,11 @@ class ScreenHubHome extends HTMLElement {
       else sub = !on ? "Tắt" : dim ? `Bật, ${level}%` : "Bật";
     }
     const ico = quick ? `<button class="ico" data-a="quick" aria-label="${quick}">${ic(icon)}</button>` : `<span class="ico">${ic(icon)}</span>`;
-    const inner = `${dim ? `<i class="fill" style="width:${level}%"></i>` : ""}<div class="top">${ico}<span class="val">${esc(val)}</span></div><div class="tx"><b>${esc(name)}</b><em>${esc(sub)}</em></div>`;
-    const cls = `${act ? "tap" : ""}${on ? " on" : ""}${lost ? " na" : ""}${this.armed === id ? " arm" : ""}`;
+    /* thẻ cảm biến: thẻ thấp một hàng, icon trần, tên nhỏ trên giá trị lớn */
+    const sen = dom === "sensor" || dom === "binary_sensor";
+    const inner = sen ? `${ico}<div class="tx"><b>${esc(name)}</b><em>${esc(sub)}</em></div>`
+      : `${dim ? `<i class="fill" style="width:${level}%"></i>` : ""}<div class="top">${ico}<span class="val">${esc(val)}</span></div><div class="tx"><b>${esc(name)}</b><em>${esc(sub)}</em></div>`;
+    const cls = `${sen ? "sen " : ""}${act ? "tap" : ""}${on ? " on" : ""}${lost ? " na" : ""}${this.armed === id ? " arm" : ""}`;
     return edit
       ? `<div class="tile card ${cls}" data-r="${edit.ri}" data-d="${edit.di}">${inner}${edit.tools}</div>`
       : `<div class="tile ${cls}" data-id="${esc(id)}" ${act ? `role="button" tabindex="0" data-a="${act}"` : ""}${dim ? ' data-dim="1"' : ""}>${inner}</div>`;
@@ -526,14 +537,18 @@ class ScreenHubHome extends HTMLElement {
     if (c) {
       this._press();
       const { clientX: x, clientY: y, pointerId } = e;
-      this._hold = { x, y, t: setTimeout(() => {
+      const lift = () => {
         this._hold = null;
         if (!c.isConnected) return;
         try { c.setPointerCapture(pointerId); } catch {}
+        const top = c.getBoundingClientRect().top;
         c.classList.add("lift");
         navigator.vibrate?.(30);
-        this._drag = { card: c, x, y };
-      }, 350) };
+        this._drag = { card: c, x, y, top, ty: 0 };
+      };
+      /* chạm vào nút nắm thì kéo ngay; chỗ khác trên thẻ vẫn là nhấn giữ */
+      if (e.target.closest(".grip")) { e.preventDefault(); lift(); }
+      else this._hold = { x, y, t: setTimeout(lift, 350) };
       return;
     }
     if (e.target.matches("input[type=range]")) { this._drag = { range: true }; return; }
@@ -546,7 +561,10 @@ class ScreenHubHome extends HTMLElement {
     if (this._hold && Math.hypot(e.clientX - this._hold.x, e.clientY - this._hold.y) > 10) this._press();
     const g = this._drag;
     if (g?.card) {
-      g.card.style.cssText = `transform:translate(${e.clientX - g.x}px,${e.clientY - g.y}px);z-index:6;pointer-events:none;opacity:.85`;
+      /* bù phần trang đã cuộn để thẻ luôn nằm dưới ngón tay */
+      g.card.style.transform = "none";
+      g.ty = e.clientY - g.y + g.top - g.card.getBoundingClientRect().top;
+      g.card.style.cssText = `transform:translate(${e.clientX - g.x}px,${g.ty}px);z-index:6;pointer-events:none;opacity:.85;transition:none`;
       g.to?.classList.remove("over");
       g.to = this.shadowRoot.elementFromPoint(e.clientX, e.clientY)?.closest(".card,.grid,[data-a=floor]");
       g.to?.classList.add("over");
@@ -585,14 +603,14 @@ class ScreenHubHome extends HTMLElement {
     addEventListener("scroll", this._onScroll, { capture: true, passive: true });
     this._key ||= (e) => { if ((e.key === "Enter" || e.key === " ") && e.composedPath()[0].matches?.(".tap")) { e.preventDefault(); e.composedPath()[0].click(); } };
     this.addEventListener("keydown", this._key);
-    this._tick ||= setInterval(() => { if (this.shadowRoot && this._h && !this._drag) this._render(); }, 10000);
+    this._tick ||= setInterval(() => { if (this.shadowRoot && this._h && !this._drag && !this._hold) this._render(); }, 10000);
     if (this.shadowRoot) this._load();
   }
 }
 Object.assign(ScreenHubHome.prototype, {
   _card(d, ri, di, b) {
     const tools = `<div class="tools">${b("dev", "pencil", "Sửa")}${b("del", "close", "Xóa")}</div>`;
-    return this._tile(d, { ri, di, tools });
+    return this._tile(d, { ri, di, tools: `${tools}<span class="grip" title="Kéo để sắp xếp">${ic("mdi:drag")}</span>` });
   },
   _open(html) { this.shadowRoot.querySelector("#dlg").innerHTML = `<div class="shade"><div class="box" role="dialog">${html}</div></div>`; },
   _close() { this.shadowRoot.querySelector("#dlg").innerHTML = ""; this.ok = null; },
@@ -1470,5 +1488,29 @@ CSS += `
 .qa.arm>span{background:var(--amber);color:var(--ink);box-shadow:none}
 @media (prefers-reduced-motion:reduce){.time u{animation:none}}
 @media (max-width:370px){.sum b{font-size:14px}.sum em{font-size:12px;white-space:nowrap}.sum>span{display:none}}
+`;
+/* ===== thẻ cảm biến và danh sách trong hộp thoại ===== */
+CSS += `
+.tile.sen{flex-direction:row;justify-content:flex-start;align-items:center;align-self:start;gap:10px;min-height:66px;padding:9px 12px;border-radius:20px}
+.sen .ico,.on.sen .ico{width:28px;height:28px;min-width:28px;min-height:28px;border-radius:0;background:none;color:var(--amber);--mdc-icon-size:26px}
+.on.sen .ico{color:var(--ink)}
+.sen .tx{flex:1}
+.sen .tx b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;font-size:12px;font-weight:500;line-height:1.25;opacity:.75}
+.sen .tx em{font-size:18px;font-weight:600;line-height:1.35;opacity:1;font-variant-numeric:tabular-nums}
+.card.sen .ico{display:none}.card.sen .tx{padding-right:64px}.card.sen .tools{top:50%;margin-top:-20px;right:4px}
+@media (max-width:370px){.card.sen{padding-left:9px}.card.sen .tx{padding-right:58px}.card.sen .tx em{font-size:14px}.card.sen .tools .ib{min-width:30px}}
+.box{overflow-wrap:anywhere}.list{overflow-x:hidden}.list button{box-sizing:border-box;min-width:0;max-width:100%}
+`;
+/* ===== sắp xếp: khối cảm biến và nút nắm kéo ===== */
+CSS += `
+.grid.sens+.grid{margin-top:10px}
+main{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+main input,main textarea{user-select:text;-webkit-user-select:text}
+.card>.grip{pointer-events:auto;touch-action:none;position:absolute;left:14px;top:12px;width:44px;height:44px;display:grid;place-items:center;border-radius:50%;background:var(--amber);color:var(--ink);z-index:1}
+.card.sen>.grip{left:0;top:0;bottom:0;height:auto;width:40px;border-radius:0;background:var(--glass2);color:#fff}
+.on.card.sen>.grip{color:var(--ink);background:#2a1b2214}
+.card.lift>.grip{pointer-events:none}
+.tile.card.sen{padding-left:48px}.card.sen .tx em{display:none}.card.sen .tx b{font-size:13px;opacity:1}
+@media (max-width:370px){.grid.sens[data-r]{grid-template-columns:1fr}.tile.card.sen{padding-left:40px}.card.sen>.grip{width:32px}}
 `;
 customElements.define("screen-hub-home", ScreenHubHome);
